@@ -1040,7 +1040,7 @@
         "cool_plate_temp;cool_plate_temp_initial_layer;hot_plate_temp;hot_plate_temp_initial_layer;nozzle_temperature;nozzle_temperature_initial_layer;textured_plate_temp;textured_plate_temp_initial_layer",
         ""
     ],
-    "flashforge_serial_number": "zmod",
+    "flashforge_serial_number": "",
     "host_type": "octoprint",
     "input_shaping_damp_x": "0.1",
     "input_shaping_damp_y": "0.1",
@@ -1079,9 +1079,6 @@
     "extruder_clearance_dist_to_rod": "40",
     "extruder_max_nozzle_count": [
         "1"
-    ],
-    "extruder_nozzle_stats": [
-        "Standard#1"
     ],
     "fan_direction": "undefine",
     "farthest_point_timelapse": "0",
