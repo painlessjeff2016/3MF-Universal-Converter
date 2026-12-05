@@ -1067,6 +1067,53 @@ def paint_states(code):
     return tuple(sorted(out))
 
 
+def remap_paint_code(code, mapping):
+    """Remap leaf filament states without changing the triangle subdivision tree."""
+    if not code:
+        return code
+    nib = [int(c, 16) for c in reversed(code.decode("ascii"))]
+    pos, pending, out = 0, 1, []
+    while pending:
+        if pos >= len(nib):
+            raise ValueError("Truncated triangle paint")
+        c = nib[pos]
+        pos += 1
+        split = c & 3
+        if split:
+            out.append(c)
+            pending += split
+            continue
+        pending -= 1
+        state = c >> 2
+        if state == 3:
+            if pos >= len(nib):
+                raise ValueError("Truncated extended paint state")
+            state = nib[pos] + 3
+            pos += 1
+        state = mapping.get(state, state)
+        if state < 3:
+            out.append(state << 2)
+        elif state <= 18:
+            out.extend((12, state - 3))
+        else:
+            raise ValueError("Paint state out of range")
+    if pos != len(nib):
+        raise ValueError("Trailing triangle paint data")
+    return "".join(format(c, "X") for c in reversed(out)).encode("ascii")
+
+
+def remap_model_paint(data, keep):
+    """Rewrite only colour attributes; leave geometry, supports and seams intact."""
+    mapping = {old: i + 1 for i, old in enumerate(keep)}
+    cache = {}
+    def replace(m):
+        code = m.group(1)
+        if code not in cache:
+            cache[code] = remap_paint_code(code, mapping)
+        return m.group(0)[:m.start(1)-m.start()] + cache[code] + b'"'
+    return _PAINT_RE.sub(replace, data)
+
+
 def scan_model(zin, name):
     """Stream one .model file (they can be 100+ MB) -> {object id: {"n", "cnt", "comps", "bad"}}:
     triangle count, {filament state: triangles that contain it} and the <component> list."""
@@ -1993,6 +2040,8 @@ def _convert(src, dst, template, keep_speeds, prune_unused=True):
                                 return tag.replace(tm.group(0), 'transform="' + " ".join(t) + '"')
                             txt = re.sub(r"<item\b[^>]*>", move, txt)
                         data = txt.encode("utf-8")
+                    if keep_idx and n.endswith(".model"):
+                        data = remap_model_paint(data, keep_idx)
                     zout.writestr(info, data)
 
     # fit / prime-tower checks, plate by plate
