@@ -1,0 +1,484 @@
+#!/usr/bin/env python3
+"""Experimental universal 3MF converter.
+
+Initial scope: single-plate, single-filament Orca/Bambu projects.
+Always review and reslice the output before printing.
+"""
+
+import argparse
+import json
+import math
+import os
+import re
+import sys
+import tempfile
+import zipfile
+import xml.etree.ElementTree as ET
+
+from pathlib import Path
+
+from printer_profile import PrinterProfile
+from geometry import translate_point
+from settings_policy import merge_settings
+from preset_inheritance import rebuild_inheritance
+from filament_capabilities import detect_capabilities
+
+SETTINGS = "Metadata/project_settings.config"
+MODEL = "3D/3dmodel.model"
+MODEL_SETTINGS = "Metadata/model_settings.config"
+
+
+def local_name(tag):
+    return tag.rsplit("}", 1)[-1]
+
+
+def emit_progress(enabled, percent, message):
+    if enabled:
+        print(
+            f"3MF_PROGRESS|{int(percent)}|{message}",
+            file=sys.stderr,
+            flush=True,
+        )
+
+
+def translate_model(data, source, target):
+    root = ET.fromstring(data)
+
+    if root.get("unit", "millimeter") != "millimeter":
+        raise ValueError(
+            "Only millimeter-based models are supported"
+        )
+
+    build = next(
+        (node for node in root
+         if local_name(node.tag) == "build"),
+        None,
+    )
+
+    if build is None:
+        raise ValueError("Missing model build section")
+
+    items = [
+        node for node in build
+        if local_name(node.tag) == "item"
+    ]
+
+    if not items:
+        raise ValueError("No build items found")
+
+    # Preserve namespace declarations and component
+    # references by editing only the build item tags.
+    text = data.decode("utf-8")
+
+    pattern = re.compile(
+        r"<(?:[\w.-]+:)?item\b[^>]*>"
+    )
+
+    count = 0
+
+    def update_item(match):
+        nonlocal count
+
+        tag = match.group(0)
+
+        transform = re.search(
+            r'\btransform\s*=\s*"([^"]*)"',
+            tag,
+        )
+
+        if transform:
+            values = [
+                float(v)
+                for v in transform.group(1).split()
+            ]
+        else:
+            values = [
+                1, 0, 0,
+                0, 1, 0,
+                0, 0, 1,
+                0, 0, 0,
+            ]
+
+        if len(values) != 12 or not all(
+            math.isfinite(v) for v in values
+        ):
+            raise ValueError("Invalid build transformation")
+
+        values[9], values[10] = translate_point(
+            values[9],
+            values[10],
+            source.bed,
+            target.bed,
+        )
+
+        formatted = " ".join(
+            f"{v:.12g}" for v in values
+        )
+
+        attribute = f'transform="{formatted}"'
+
+        count += 1
+
+        if transform:
+            return (
+                tag[:transform.start()]
+                + attribute
+                + tag[transform.end():]
+            )
+
+        ending = "/>" if tag.endswith("/>") else ">"
+
+        return (
+            tag[:-len(ending)].rstrip()
+            + " " + attribute + ending
+        )
+
+    converted = pattern.sub(update_item, text)
+
+    if count != len(items):
+        raise ValueError(
+            "Unexpected build item structure"
+        )
+
+    ET.fromstring(converted)
+
+    return converted.encode("utf-8")
+
+
+def is_cache(name):
+    return (
+        bool(re.fullmatch(
+            r"Metadata/plate_\d+\.(json|gcode)(\.md5)?",
+            name,
+            flags=re.I,
+        ))
+        or name in {
+            "Metadata/slice_info.config",
+            "Metadata/filament_sequence.json",
+        }
+    )
+
+
+def validate_source(archive, source):
+    names = archive.namelist()
+
+    if len(names) != len(set(names)):
+        raise ValueError("Duplicate archive members")
+
+    for name in names:
+        path = Path(name)
+
+        if (
+            path.is_absolute()
+            or ".." in path.parts
+            or "\\" in name
+        ):
+            raise ValueError(
+                f"Unsafe archive member: {name}"
+            )
+
+    if MODEL not in names:
+        raise ValueError("Missing main model")
+
+    if MODEL_SETTINGS not in names:
+        raise ValueError("Missing model settings")
+
+    colours = source.settings.get("filament_colour")
+
+    if not isinstance(colours, list) or len(colours) != 1:
+        raise ValueError(
+            "Initial converter supports exactly one filament"
+        )
+
+    if "Metadata/custom_gcode_per_layer.xml" in names:
+        raise ValueError(
+            "Custom layer G-code is not supported yet"
+        )
+
+    config = ET.fromstring(
+        archive.read(MODEL_SETTINGS)
+    )
+
+    plates = [
+        node for node in config.iter()
+        if local_name(node.tag) == "plate"
+    ]
+
+    if len(plates) != 1:
+        raise ValueError(
+            "Initial converter supports exactly one plate"
+        )
+
+    # Refuse explicitly assigned secondary extruders.
+    for node in config.iter():
+        if (
+            local_name(node.tag) == "metadata"
+            and node.get("key") == "extruder"
+            and node.get("value") not in {"0", "1"}
+        ):
+            raise ValueError(
+                "Multiple extruder assignments detected"
+            )
+
+    # Painted and custom object settings require
+    # dedicated compatibility handling.
+    for name in names:
+        if not name.endswith(".model"):
+            continue
+
+        root = ET.fromstring(archive.read(name))
+
+        for node in root.iter():
+            for attribute, value in node.attrib.items():
+                key = local_name(attribute).lower()
+
+                if "paint" in key and value:
+                    raise ValueError(
+                        "Painted models are not supported yet"
+                    )
+
+
+def convert(source_path, reference_path, output_path,
+            progress=False):
+
+    source_path = Path(source_path).expanduser().resolve()
+    output_path = Path(output_path).expanduser().resolve()
+
+    if output_path.exists():
+        raise FileExistsError(
+            f"Output already exists: {output_path}"
+        )
+
+    emit_progress(progress, 2, "Loading printer profiles")
+
+    source = PrinterProfile.load(source_path)
+    target = PrinterProfile.load(reference_path)
+
+    if output_path == target.source:
+        raise ValueError("Cannot overwrite reference")
+
+    capabilities = detect_capabilities(target)
+
+    if capabilities.nozzle_count != 1:
+        raise ValueError(
+            "Only single-nozzle targets are supported"
+        )
+
+    if len(target.settings.get("filament_colour", [])) != 1:
+        raise ValueError(
+            "Target reference must contain one filament"
+        )
+
+    if source.nozzle_diameters != target.nozzle_diameters:
+        raise ValueError(
+            "Source and target nozzle diameters differ"
+        )
+
+    if (
+        source.settings.get("filament_type")
+        != target.settings.get("filament_type")
+    ):
+        raise ValueError(
+            "Source and target filament types differ"
+        )
+
+    emit_progress(progress, 10, "Validating source project")
+
+    with zipfile.ZipFile(source_path) as archive:
+        validate_source(archive, source)
+
+    emit_progress(progress, 20, "Merging process settings")
+
+    settings, report = merge_settings(
+        source.settings,
+        target.settings,
+    )
+
+    settings = rebuild_inheritance(
+        settings,
+        target.settings,
+        report,
+    )
+
+    # Preserve source display colour while retaining
+    # target filament calibration and preset identity.
+    settings["filament_colour"] = (
+        source.settings["filament_colour"].copy()
+    )
+
+    if "filament_multi_colour" in settings:
+        settings["filament_multi_colour"] = (
+            settings["filament_colour"].copy()
+        )
+
+    settings["enable_prime_tower"] = "0"
+
+    # Do not publish connection credentials embedded
+    # in a trusted reference project.
+    for key in (
+        "print_host",
+        "print_host_webui",
+        "printhost_apikey",
+        "printhost_password",
+        "printhost_user",
+        "printhost_cafile",
+    ):
+        if key in settings:
+            settings[key] = ""
+
+    # Disable automatic external post-processing in
+    # this experimental converter.
+    for key in (
+        "post_process",
+        "plugins",
+        "slicing_pipeline_plugin",
+    ):
+        if key in settings:
+            settings[key] = []
+
+    emit_progress(progress, 35, "Translating geometry")
+
+    fd, temporary = tempfile.mkstemp(
+        prefix=".universal-",
+        suffix=".3mf",
+        dir=output_path.parent,
+    )
+
+    os.close(fd)
+
+    try:
+        with zipfile.ZipFile(source_path) as src:
+            model = translate_model(
+                src.read(MODEL),
+                source,
+                target,
+            )
+
+            members = src.infolist()
+
+            total = max(
+                1, sum(i.file_size for i in members)
+            )
+
+            processed = 0
+
+            with zipfile.ZipFile(
+                temporary, "w", zipfile.ZIP_DEFLATED
+            ) as dst:
+
+                dst.comment = src.comment
+
+                for info in members:
+                    original_size = info.file_size
+                    name = info.filename
+
+                    emit_progress(
+                        progress,
+                        40 + 50 * processed / total,
+                        f"Processing {name}",
+                    )
+
+                    if not is_cache(name):
+                        if name == SETTINGS:
+                            data = json.dumps(
+                                settings,
+                                indent=4,
+                                ensure_ascii=False,
+                            ).encode("utf-8")
+                        elif name == MODEL:
+                            data = model
+                        else:
+                            data = src.read(info)
+
+                        dst.writestr(info, data)
+
+                    processed += original_size
+
+        emit_progress(
+            progress, 92, "Validating output archive"
+        )
+
+        with zipfile.ZipFile(temporary) as archive:
+            bad = archive.testzip()
+
+            if bad:
+                raise ValueError(
+                    f"Corrupt archive member: {bad}"
+                )
+
+            result = json.loads(archive.read(SETTINGS))
+
+            if result["printer_model"] != target.settings[
+                "printer_model"
+            ]:
+                raise ValueError("Target printer mismatch")
+
+            ET.fromstring(archive.read(MODEL))
+
+        # Atomic publication without overwriting an
+        # existing output, even if created concurrently.
+        os.link(temporary, output_path)
+
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+
+    emit_progress(progress, 100, "Conversion complete")
+
+    return report
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description=__doc__
+    )
+
+    parser.add_argument("source")
+    parser.add_argument("--reference", required=True)
+    parser.add_argument("-o", "--output")
+    parser.add_argument("--progress", action="store_true")
+
+    args = parser.parse_args()
+
+    source = Path(args.source).expanduser()
+
+    output = args.output or source.with_name(
+        source.stem + "_Universal.3mf"
+    )
+
+    try:
+        report = convert(
+            source,
+            args.reference,
+            output,
+            progress=args.progress,
+        )
+
+        print(f"Saved: {output}")
+
+        for key, values in report.items():
+            print(f"{key}: {len(values)}")
+
+        for warning in report["warnings"]:
+            print(f"WARNING: {warning}")
+
+        print(
+            "Experimental output: inspect and reslice "
+            "in OrcaSlicer before printing."
+        )
+
+    except (
+        ValueError,
+        OSError,
+        KeyError,
+        zipfile.BadZipFile,
+        ET.ParseError,
+    ) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
+
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
