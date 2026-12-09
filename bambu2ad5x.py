@@ -32,6 +32,19 @@ DEFAULT_TEMPLATE = os.path.join(HERE, "ad5x_template.json")
 SETTINGS = "Metadata/project_settings.config"
 
 
+_progress_enabled = False
+
+
+def emit_progress(percent, message):
+    if _progress_enabled:
+        import sys
+        print(
+            f"AD5X_PROGRESS|{int(percent)}|{message}",
+            file=sys.stderr,
+            flush=True,
+        )
+
+
 def find_default_template():
     """Bundled template: next to the script, inside the PyInstaller bundle, next to the .exe, or the cwd."""
     for d in (HERE, getattr(sys, "_MEIPASS", None), os.path.dirname(os.path.abspath(sys.executable)), os.getcwd()):
@@ -1460,12 +1473,14 @@ def summary(rep):
 
 
 def _convert(src, dst, template, keep_speeds, prune_unused=True):
+    emit_progress(2, "Reading source project")
     kind = detect_kind(src)
     prusa = None
     if kind == "prusa":
         S, prusa = prusa_to_orca(src)
     else:
         S = load_settings(src)
+    emit_progress(10, "Loading printer template")
     T = load_settings(template)
     if kind == "ad5x":
         raise SystemExit(f"{src}: already an AD5X project - nothing to do.")
@@ -1479,6 +1494,8 @@ def _convert(src, dst, template, keep_speeds, prune_unused=True):
     nfil = len(S["filament_colour"])
     si = S.get("filament_self_index") or [str(i + 1) for i in range(nfil)]
     fv = S.get("filament_extruder_variant") or ["Direct Drive Standard"] * len(si)
+
+    emit_progress(15, "Converting printer and filament settings")
 
     # 1) resize the per-filament vectors of the template to the project's filament count
     for k, v in R.items():
@@ -1877,6 +1894,8 @@ def _convert(src, dst, template, keep_speeds, prune_unused=True):
                 if line not in rep["author"]:
                     rep["author"].append(line)
 
+    emit_progress(30, "Analyzing model geometry and plates")
+
     # 6) build plate(s).  Like the web converter: centre each plate's REAL bounding box on the AD5X plate and move
     #    that plate's prime tower by the same offset.  A multi-plate project sits on a plate grid whose pitch depends
     #    on the bed size (bed x 1.2), so every plate is re-laid on the AD5X grid as well.
@@ -1889,6 +1908,7 @@ def _convert(src, dst, template, keep_speeds, prune_unused=True):
         names = zin.namelist()
         keep_idx, fixes, rebase, fil_info = None, {}, {}, None
         if not prusa and nfil > 1:
+            emit_progress(35, "Analyzing filament usage and painted models")
             fil_info = analyze_filaments(zin, S, nfil)
             if prune_unused:
                 used = fil_info["used"]
@@ -1916,6 +1936,7 @@ def _convert(src, dst, template, keep_speeds, prune_unused=True):
         multi = len(pids) > 1
         obj_plate = {o: p for p, ids in plates.items() for o in ids}
 
+        emit_progress(45, "Calculating plate positions")
         boxes = {}      # plate id -> (bbox incl. prime tower, model-only bbox), both in plate-local coordinates
         for i, pid in enumerate(pids):
             fit = mod = None
@@ -1993,12 +2014,21 @@ def _convert(src, dst, template, keep_speeds, prune_unused=True):
             idx = row * cols + col
             return pids[idx] if 0 <= idx < len(pids) else None
 
+        emit_progress(55, "Rebuilding 3MF archive")
         if prusa:
             write_prusa_3mf(src, dst, R, prusa, shifts[pids[0]][0], shifts[pids[0]][1], str(T.get("version", "2.3.2")))
         else:
             with zipfile.ZipFile(dst, "w", zipfile.ZIP_DEFLATED) as zout:
-                for info in zin.infolist():
+                members = zin.infolist()
+                total = max(1, sum(i.file_size for i in members))
+                processed = 0
+                for info in members:
                     n = info.filename
+                    emit_progress(
+                        55 + 40 * processed / total,
+                        f"Processing {n}",
+                    )
+                    processed += info.file_size
                     if re.match(r"Metadata/plate_\d+\.(json|gcode)(\.md5)?$", n) or n in (
                             "Metadata/cut_information.xml", "Metadata/filament_sequence.json"):
                         continue  # Bambu slice caches / pre-sliced G-code
@@ -2043,6 +2073,8 @@ def _convert(src, dst, template, keep_speeds, prune_unused=True):
                     if keep_idx and n.endswith(".model"):
                         data = remap_model_paint(data, keep_idx)
                     zout.writestr(info, data)
+
+    emit_progress(96, "Checking plate fit and prime tower")
 
     # fit / prime-tower checks, plate by plate
     for pid in pids:
@@ -2132,7 +2164,11 @@ def main():
     ap.add_argument("--keep-speeds", action="store_true", help=argparse.SUPPRESS)
     _unused = dict(help="also carry the author's speeds/accelerations/jerk (capped to AD5X limits). "
                          "Default drops them: they are Bambu-kinematics tuning, not author intent.")
+    ap.add_argument("--progress", action="store_true",
+                    help="Emit machine-readable conversion progress")
     a = ap.parse_args()
+    global _progress_enabled
+    _progress_enabled = a.progress
     if a.output and len(a.inputs) > 1:
         ap.error("-o only works with a single input")
     if a.output and a.overwrite:
@@ -2152,6 +2188,7 @@ def main():
         if a.report:
             print(f"  report: {dst}.report.txt")
         print("  -> open in OrcaSlicer via File > Open Project (don't drag it in)")
+        emit_progress(100, "Core conversion complete")
 
 
 if __name__ == "__main__":
