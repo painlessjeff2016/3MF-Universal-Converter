@@ -80,7 +80,10 @@ def classify(key):
     ):
         return "trusted"
 
-    if key in PRINTER_OPTS:
+    if key in PRINTER_OPTS or key in {
+        "print_extruder_id",
+        "print_extruder_variant",
+    }:
         return "machine"
 
     if key in MULTIMATERIAL or key.startswith(

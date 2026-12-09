@@ -269,9 +269,23 @@ def convert(source_path, reference_path, output_path,
             "Target reference must contain one filament"
         )
 
-    if source.nozzle_diameters != target.nozzle_diameters:
+    if (
+        not source.nozzle_diameters
+        or len(target.nozzle_diameters) != 1
+        or any(
+            not math.isclose(
+                diameter,
+                target.nozzle_diameters[0],
+                rel_tol=0,
+                abs_tol=0.000001,
+            )
+            for diameter in source.nozzle_diameters
+        )
+    ):
         raise ValueError(
-            "Source and target nozzle diameters differ"
+            f"Incompatible nozzle diameters: "
+            f"source={source.nozzle_diameters}, "
+            f"target={target.nozzle_diameters}"
         )
 
     if (
