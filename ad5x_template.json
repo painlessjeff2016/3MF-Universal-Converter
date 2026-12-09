@@ -1117,12 +1117,6 @@
     "support_cooling_filter": "0",
     "support_fast_purge_mode": "0",
     "wait_for_temp_on_wipe_tower": "0",
-    "plugins": [
-        "kiln_ifs_map;;Kiln IFS Tool Map"
-    ],
-    "slicing_pipeline_plugin": [
-        "Kiln IFS Tool Map"
-    ],
     "print_plugin_config_overrides": "",
     "filament_plugin_config_overrides": ""
 }

@@ -182,12 +182,21 @@ class TestSyntheticHueForgeConversion(unittest.TestCase):
                 self.assertIn("retraction_length", machine_overrides)
                 self.assertEqual(settings["inherits_group"], ["0.20mm Standard @FF AD5X"] + [""] * len(settings["filament_settings_id"]) + ["Flashforge AD5X 0.4 nozzle"])
                 self.assertIn("_GOTO_TRASH", settings["change_filament_gcode"])
-                self.assertEqual(settings["plugins"], ["kiln_ifs_map;;Kiln IFS Tool Map"])
-                self.assertEqual(settings["slicing_pipeline_plugin"], ["Kiln IFS Tool Map"])
-                self.assertEqual(settings["post_process"], ["/home/jeff/.local/bin/zmod_preprocess-linux-amd64"])
+                template_settings = json.loads(
+                    template.read_text(encoding="utf-8")
+                )
                 process_keys = settings["different_settings_to_system"][0].split(";")
+
                 for key in ("plugins", "slicing_pipeline_plugin", "post_process"):
-                    self.assertIn(key, process_keys)
+                    if key in template_settings:
+                        self.assertEqual(settings.get(key), template_settings[key])
+                        self.assertIn(key, process_keys)
+                    else:
+                        self.assertNotIn(key, settings)
+
+                self.assertNotIn("untrusted;;Untrusted", settings.get("plugins", []))
+                self.assertNotIn("Untrusted", settings.get("slicing_pipeline_plugin", []))
+                self.assertNotIn("/untrusted/script", settings.get("post_process", []))
                 start = settings["machine_start_gcode"]
                 self.assertLess(start.index("VALUE=1"), start.index("PRINT_START BED="))
                 self.assertLess(start.index("PRINT_START BED="), start.index("VALUE=2"))
