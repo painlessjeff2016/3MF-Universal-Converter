@@ -1,6 +1,7 @@
 """Conservative printer-independent process settings policy."""
 
 from copy import deepcopy
+from enum_compatibility import normalize_enum
 
 from bambu2ad5x import (
     PRINT_OPTS,
@@ -182,6 +183,8 @@ def merge_settings(source, target):
                     adapted = "disabled_fuzzy"
                 elif value == "disabled_fuzzy" and target[key] == "none":
                     adapted = "none"
+
+            adapted = normalize_enum(key, adapted)
 
             result[key] = adapted
 
