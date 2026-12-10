@@ -25,7 +25,7 @@ from monochrome import (
     remap_model_settings,
     monochrome_settings,
 )
-from settings_policy import merge_settings, expand_palette
+from settings_policy import merge_settings, expand_palette, palette_mapping
 from preset_inheritance import rebuild_inheritance
 from filament_capabilities import detect_capabilities, plate_warnings
 from layer_changes import LAYER_FILE, validate_layer_changes
@@ -270,10 +270,10 @@ def convert(source_path, reference_path, output_path,
             "Only single-nozzle targets are supported"
         )
 
-    if len(target.settings.get("filament_colour", [])) != 1:
-        raise ValueError(
-            "Target reference must contain one filament"
-        )
+    if not target.settings.get("filament_colour"):
+        raise ValueError("Target reference has no filaments")
+    if force_monochrome and len(target.settings["filament_colour"]) != 1:
+        raise ValueError("Explicit monochrome conversion requires a one-filament reference")
 
     if (
         not source.nozzle_diameters
@@ -294,19 +294,7 @@ def convert(source_path, reference_path, output_path,
             f"target={target.nozzle_diameters}"
         )
 
-    source_types = source.settings.get("filament_type", [])
-    target_types = target.settings.get("filament_type", [])
-
-    if (
-        not isinstance(source_types, list)
-        or not source_types
-        or not isinstance(target_types, list)
-        or len(target_types) != 1
-        or any(t != target_types[0] for t in source_types)
-    ):
-        raise ValueError(
-            "Source and target filament types differ"
-        )
+    mapping = palette_mapping(source.settings, target.settings)
 
     emit_progress(progress, 10, "Validating source project")
 
@@ -331,8 +319,10 @@ def convert(source_path, reference_path, output_path,
             )
             if events:
                 warnings.append(f"Preserved {len(events)} layer colour transitions. Verify layer heights and target filament-change behavior in OrcaSlicer.")
-                if capabilities.automatic_switching is not True:
-                    warnings.append("Manual filament changes required; preserved tool-change metadata does not guarantee a pause. Verify or configure target-compatible pauses before printing.")
+                if capabilities.automatic_switching is False:
+                    warnings.append("Manual filament changes required; verify target-compatible pauses before printing.")
+                elif capabilities.automatic_switching is None:
+                    warnings.append("Automatic switching is unconfirmed; verify target tool changes before printing.")
 
 
     emit_progress(progress, 20, "Merging process settings")
@@ -344,7 +334,7 @@ def convert(source_path, reference_path, output_path,
 
     report["warnings"].extend(warnings)
     if not force_monochrome:
-        settings = expand_palette(settings, source.settings, target.settings, report)
+        settings = expand_palette(settings, source.settings, target.settings, report, mapping)
 
     if force_monochrome:
         settings = monochrome_settings(
@@ -356,11 +346,11 @@ def convert(source_path, reference_path, output_path,
             "original filament assignments discarded."
         )
 
-    if force_monochrome or capabilities.automatic_switching is not True:
+    if force_monochrome or capabilities.automatic_switching is False:
         settings["enable_prime_tower"] = "0"
         if "enable_prime_tower" not in report["adapted"]:
             report["adapted"].append("enable_prime_tower")
-    settings = rebuild_inheritance(settings, target.settings, report)
+    settings = rebuild_inheritance(settings, target.settings, report, [0] if force_monochrome else mapping)
 
     # Do not publish connection credentials embedded
     # in a trusted reference project.
@@ -375,15 +365,12 @@ def convert(source_path, reference_path, output_path,
         if key in settings:
             settings[key] = ""
 
-    # Disable automatic external post-processing in
-    # this experimental converter.
-    for key in (
-        "post_process",
-        "plugins",
-        "slicing_pipeline_plugin",
-    ):
-        if key in settings:
-            settings[key] = []
+    # Executable integration settings originate exclusively from the trusted reference.
+    # Never import scripts or plugins from downloaded source projects.
+    if any(target.settings.get(key) for key in ("post_process", "plugins", "slicing_pipeline_plugin")):
+        report["warnings"].append("Trusted reference integrations retained; verify local scripts and plugins before slicing.")
+    if capabilities.automatic_switching is None:
+        report["warnings"].append("Reference switching flags are ambiguous; target prime tower and switching configuration retained.")
 
     emit_progress(progress, 35, "Translating geometry")
 
