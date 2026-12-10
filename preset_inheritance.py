@@ -2,14 +2,11 @@
 
 from copy import deepcopy
 
-from settings_policy import classify
+from settings_policy import classify, SLOT_ASSIGNMENTS
 
 
 def rebuild_inheritance(settings, target, report):
-    """Prepare inheritance for a single-material target.
-
-    Multi-material inheritance will be implemented separately.
-    """
+    """Rebuild preset inheritance for a single-material reference and any palette."""
 
     result = deepcopy(settings)
 
@@ -33,7 +30,7 @@ def rebuild_inheritance(settings, target, report):
     # Protect author settings against process preset resolution.
     process_overrides.update(
         key for key in preserved
-        if classify(key) == "process" and key in result
+        if (classify(key) == "process" or key in SLOT_ASSIGNMENTS) and key in result
     )
 
     # Protect trusted machine settings against preset resolution.
@@ -70,11 +67,12 @@ def rebuild_inheritance(settings, target, report):
         if key in result:
             process_overrides.add(key)
 
-    result["different_settings_to_system"] = [
-        ";".join(sorted(process_overrides)),
-        ";".join(sorted(filament_overrides)),
-        ";".join(sorted(machine_overrides)),
-    ]
+    count = len(result.get("filament_colour", [])) or 1
+    result["different_settings_to_system"] = (
+        [";".join(sorted(process_overrides))]
+        + [";".join(sorted(filament_overrides))] * count
+        + [";".join(sorted(machine_overrides))]
+    )
 
     # Preserve target preset identity and inheritance.
     for key in (
@@ -87,7 +85,16 @@ def rebuild_inheritance(settings, target, report):
         "print_compatible_printers",
     ):
         if key in target:
-            result[key] = deepcopy(target[key])
+            value = deepcopy(target[key])
+            if key == "filament_settings_id" and count > 1:
+                if not isinstance(value, list) or len(value) != 1:
+                    raise ValueError("Expected one reference filament preset")
+                value *= count
+            elif key == "inherits_group" and count > 1:
+                if not isinstance(value, list) or len(value) != 3:
+                    raise ValueError("Invalid reference inheritance structure")
+                value = [value[0]] + [value[1]] * count + [value[-1]]
+            result[key] = value
         else:
             result.pop(key, None)
 
