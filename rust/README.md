@@ -118,8 +118,9 @@ byte-identical to Python's output.
   settings and audit report match the Python result. Physical prints and every
   slicer/firmware combination have not been validated. More private painted and
   multi-plate samples can be checked with the same local checker.
-- GUI (`egui`/`eframe`), desktop integration, installers, legacy Prusa conversion
-  and release packaging remain outside this engine milestone.
+- The native egui/eframe frontend is described in [GUI_PARITY.md](GUI_PARITY.md).
+  Desktop installers, legacy Prusa conversion and release packaging remain
+  outside this engine milestone.
 
 Inspect and reslice converted projects in OrcaSlicer before printing. Automatic
 switching and bed-fit warnings have the same conservative intent as Python;

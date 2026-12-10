@@ -1,4 +1,4 @@
-name: Rust engine parity
+name: Rust engine and desktop validation
 
 on:
   push:
@@ -25,6 +25,9 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
+      - name: Linux native desktop dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libwayland-dev libegl1-mesa-dev libgl1-mesa-dev libgl1-mesa-dri xvfb xauth
       - name: Check formatting
         run: cargo fmt --all -- --check
       - name: Check Rust warnings
@@ -33,12 +36,40 @@ jobs:
         run: cargo test --workspace --locked
       - name: Build native CLI
         run: cargo build --workspace --locked
+      - name: Native GUI smoke test (Linux)
+        if: runner.os == 'Linux'
+        env:
+          LIBGL_ALWAYS_SOFTWARE: '1'
+        run: env -u WAYLAND_DISPLAY xvfb-run -a ./target/debug/3mf-universal-converter --selftest --screenshot gui-smoke.png
+      - name: Native GUI smoke test (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath ".\target\debug\3mf-universal-converter.exe" -ArgumentList "--selftest", "--screenshot", "gui-smoke.png" -Wait -PassThru -NoNewWindow
+          if ($p.ExitCode -ne 0) { exit $p.ExitCode }
+      - name: Upload native GUI captures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: GUI-smoke-${{ runner.os }}
+          path: gui-smoke*.png
+          if-no-files-found: ignore
       - name: Test unchanged Python baseline
         run: python -m unittest discover -s tests -v
       - name: Compare native conversion against Python
         run: python -m unittest discover -s rust/tests -v
       - name: Build release CLI
         run: cargo build --release --locked -p converter-cli
+      - name: Build release GUI
+        run: cargo build --release --locked -p converter-gui
+      - name: Upload native desktop build
+        uses: actions/upload-artifact@v4
+        with:
+          name: 3MF-Universal-Converter-Rust-${{ runner.os }}
+          path: |
+            target/release/3mf-universal-converter
+            target/release/3mf-universal-converter.exe
+          if-no-files-found: error
       - name: Validate generated ZIP64 projects
         env:
           CONVERTER_LARGE_TESTS: '1'

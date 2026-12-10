@@ -53,3 +53,16 @@ Dolphin and Pretty Please Print integration are planned after the standalone rel
 ## Attribution
 
 Derived from [3MF-to-AD5X by iChristGit](https://github.com/iChristGit/3MF-to-AD5X), with subsequent contributions retained in the Git history. The project retains the original MIT license; see [LICENSE](LICENSE).
+
+## Experimental native Rust desktop
+
+The `feature/rust-engine` branch includes a native egui/eframe GUI alongside the
+Rust core and CLI. The Python app and original icon assets remain unchanged.
+
+```sh
+cargo run --release -p converter-gui
+```
+
+See [native GUI features and validation](rust/GUI_PARITY.md) and
+[engine compatibility and parity checks](rust/README.md). Builds from this
+feature branch are experimental; no Rust release or merge is implied.

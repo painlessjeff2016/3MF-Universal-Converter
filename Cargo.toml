@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/converter-core", "crates/converter-cli"]
+members = ["crates/converter-core", "crates/converter-cli", "crates/converter-gui"]
 resolver = "2"
 
 [workspace.package]
