@@ -19,7 +19,7 @@ from pathlib import Path
 
 from printer_profile import PrinterProfile
 from geometry import translate_point
-from plate_layout import parse_plate_layout, object_translations
+from plate_layout import parse_plate_layout, object_translations, centered_object_translations
 from monochrome import (
     remove_color_painting,
     remap_model_settings,
@@ -319,10 +319,11 @@ def convert(source_path, reference_path, output_path,
             archive.read(MODEL_SETTINGS)
         )
 
-        shifts = object_translations(
-            layout, source.bed, target.bed
+        shifts, warnings = centered_object_translations(
+            archive, layout, source.bed, target.bed
         )
-        warnings = [] if force_monochrome else plate_warnings(archive, source.settings, layout, capabilities)
+        if not force_monochrome:
+            warnings.extend(plate_warnings(archive, source.settings, layout, capabilities))
 
     emit_progress(progress, 20, "Merging process settings")
 
