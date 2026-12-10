@@ -48,8 +48,6 @@ python3 universal_gui.py --selftest
 
 The universal GUI uses dedicated artwork at `assets/universal-icon.png` and `assets/universal-icon.ico`. The original application assets remain separate. Existing legacy packaging scripts are not universal release builds.
 
-Dolphin and Pretty Please Print integration are planned after the standalone release. Android is out of scope.
-
 ## Attribution
 
 Derived from [3MF-to-AD5X by iChristGit](https://github.com/iChristGit/3MF-to-AD5X), with subsequent contributions retained in the Git history. The project retains the original MIT license; see [LICENSE](LICENSE).
