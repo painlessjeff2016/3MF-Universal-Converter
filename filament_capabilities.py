@@ -77,3 +77,27 @@ def detect_capabilities(profile, *, max_slots=None,
         manual_changes=manual_changes,
         max_slots=max_slots,
     )
+
+
+def plate_warnings(archive, settings, layout, capabilities):
+    """Conservative per-plate diagnostics; never change the project palette."""
+    from bambu2ad5x import analyze_filaments
+
+    count = len(settings.get("filament_colour", []))
+    if count <= 1:
+        return []
+    info = analyze_filaments(archive, settings, count)
+    warnings = []
+    for plate_id, objects in layout.items():
+        if not objects:
+            continue
+        known = (info["used"] is not None
+                 and all(o in info["obj_used"] for o in objects))
+        used = set().union(*(info["obj_used"][o] for o in objects)) if known else set()
+        if not known:
+            warnings.append(f"Plate {plate_id}: filament usage uncertain; verify before printing.")
+        elif len(used) > 1 and capabilities.automatic_switching is not True:
+            warnings.append(f"Plate {plate_id}: {len(used)} colours require manual changes or rearrangement; assignments retained.")
+        elif capabilities.max_slots is not None and len(used) > capabilities.max_slots:
+            warnings.append(f"Plate {plate_id}: exceeds confirmed filament capacity; review mapping.")
+    return warnings
