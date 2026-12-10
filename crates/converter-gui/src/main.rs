@@ -99,7 +99,10 @@ fn run() -> anyhow::Result<()> {
     }
     let options = eframe::NativeOptions {
         viewport,
+        #[cfg(not(windows))]
         renderer: eframe::Renderer::Glow,
+        #[cfg(windows)]
+        renderer: eframe::Renderer::Wgpu,
         ..Default::default()
     };
     eframe::run_native(

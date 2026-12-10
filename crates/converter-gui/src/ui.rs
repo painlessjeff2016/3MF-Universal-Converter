@@ -1611,7 +1611,17 @@ impl eframe::App for App {
             ctx.request_repaint_after(Duration::from_millis(40));
         }
     }
+    #[cfg(not(windows))]
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.save_preferences();
+    }
+    #[cfg(windows)]
+    fn on_exit(&mut self) {
+        self.save_preferences();
+    }
+}
+impl App {
+    fn save_preferences(&mut self) {
         self.config.normalize();
         if let Err(e) = self.config.save(&self.config_file) {
             eprintln!("Could not save preferences: {e:#}");

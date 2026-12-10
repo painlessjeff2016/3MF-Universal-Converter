@@ -59,13 +59,15 @@ Linux supports Wayland and X11, uses the desktop's XDG portal for file dialogs,
 and opens output folders through `xdg-open`. KDE's usual portal backend and
 file manager work without changing file associations. Wayland compositors
 control window placement; restoring absolute coordinates is not supported by
-that protocol. Windows uses its native file picker and Explorer. macOS builds
+that protocol. Windows uses its native file picker, Explorer, and the wgpu
+Direct3D 12 renderer so that a legacy OpenGL driver does not prevent startup.
+Linux uses the Glow/OpenGL renderer. macOS builds
 have not been validated in this milestone.
 
 On Debian, building requires the usual Rust toolchain and development packages
 for X11/Wayland/OpenGL. CI installs `libxkbcommon-dev`, `libwayland-dev`,
-`libegl1-mesa-dev`, and `libgl1-mesa-dev`. GPU drivers and desktop portals are
-system components; no NVIDIA-specific assumption is made.
+`libxkbcommon-x11-0`, `libegl1-mesa-dev`, and `libgl1-mesa-dev`. GPU drivers and
+desktop portals are system components; no NVIDIA-specific assumption is made.
 
 ## Verification
 
