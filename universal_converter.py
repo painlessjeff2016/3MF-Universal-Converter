@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Experimental universal 3MF converter.
 
-Initial scope: single-plate, single-filament Orca/Bambu projects.
+Experimental scope: multi-plate Orca/Bambu projects with preserved palettes.
 Always review and reslice the output before printing.
 """
 
@@ -25,9 +25,9 @@ from monochrome import (
     remap_model_settings,
     monochrome_settings,
 )
-from settings_policy import merge_settings
+from settings_policy import merge_settings, expand_palette
 from preset_inheritance import rebuild_inheritance
-from filament_capabilities import detect_capabilities
+from filament_capabilities import detect_capabilities, plate_warnings
 
 SETTINGS = "Metadata/project_settings.config"
 MODEL = "3D/3dmodel.model"
@@ -204,11 +204,6 @@ def validate_source(archive, source, force_monochrome=False):
     if not isinstance(colours, list) or not colours:
         raise ValueError("Missing source filament colours")
 
-    if len(colours) != 1 and not force_monochrome:
-        raise ValueError(
-            "Initial converter supports exactly one filament"
-        )
-
     if "Metadata/custom_gcode_per_layer.xml" in names:
         raise ValueError(
             "Custom layer G-code is not supported yet"
@@ -235,34 +230,17 @@ def validate_source(archive, source, force_monochrome=False):
         layout, source.bed, source.bed
     )
 
-    # Refuse explicitly assigned secondary extruders.
+    # Validate explicit filament slot assignments.
     for node in config.iter():
         if (
             local_name(node.tag) == "metadata"
             and node.get("key") == "extruder"
-            and node.get("value") not in {"0", "1"}
+            and node.get("value") is not None
             and not force_monochrome
         ):
-            raise ValueError(
-                "Multiple extruder assignments detected"
-            )
+            if not 0 <= int(node.get("value")) <= len(colours):
+                raise ValueError("Filament assignment outside source palette")
 
-    # Painted and custom object settings require
-    # dedicated compatibility handling.
-    for name in names:
-        if not name.endswith(".model"):
-            continue
-
-        root = ET.fromstring(archive.read(name))
-
-        for node in root.iter():
-            for attribute, value in node.attrib.items():
-                key = local_name(attribute).lower()
-
-                if key in {"paint_color", "mmu_segmentation"} and value and not force_monochrome:
-                    raise ValueError(
-                        "Painted models are not supported yet"
-                    )
 
 
 def convert(source_path, reference_path, output_path,
@@ -344,6 +322,7 @@ def convert(source_path, reference_path, output_path,
         shifts = object_translations(
             layout, source.bed, target.bed
         )
+        warnings = [] if force_monochrome else plate_warnings(archive, source.settings, layout, capabilities)
 
     emit_progress(progress, 20, "Merging process settings")
 
@@ -352,22 +331,9 @@ def convert(source_path, reference_path, output_path,
         target.settings,
     )
 
-    settings = rebuild_inheritance(
-        settings,
-        target.settings,
-        report,
-    )
-
-    # Preserve source display colour while retaining
-    # target filament calibration and preset identity.
-    settings["filament_colour"] = (
-        source.settings["filament_colour"].copy()
-    )
-
-    if "filament_multi_colour" in settings:
-        settings["filament_multi_colour"] = (
-            settings["filament_colour"].copy()
-        )
+    report["warnings"].extend(warnings)
+    if not force_monochrome:
+        settings = expand_palette(settings, source.settings, target.settings, report)
 
     if force_monochrome:
         settings = monochrome_settings(
@@ -379,7 +345,11 @@ def convert(source_path, reference_path, output_path,
             "original filament assignments discarded."
         )
 
-    settings["enable_prime_tower"] = "0"
+    if force_monochrome or capabilities.automatic_switching is not True:
+        settings["enable_prime_tower"] = "0"
+        if "enable_prime_tower" not in report["adapted"]:
+            report["adapted"].append("enable_prime_tower")
+    settings = rebuild_inheritance(settings, target.settings, report)
 
     # Do not publish connection credentials embedded
     # in a trusted reference project.
