@@ -33,6 +33,9 @@ def rebuild_inheritance(settings, target, report):
         if (classify(key) == "process" or key in SLOT_ASSIGNMENTS) and key in result
     )
 
+    if "enable_prime_tower" in preserved and "enable_prime_tower" in result:
+        process_overrides.add("enable_prime_tower")
+
     # Protect trusted machine settings against preset resolution.
     machine_overrides.update(
         key for key in target
