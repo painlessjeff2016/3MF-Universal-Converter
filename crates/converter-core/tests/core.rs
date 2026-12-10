@@ -1,0 +1,218 @@
+use converter_core::{filament::paint_states, geometry, project, settings};
+use serde_json::json;
+use std::{
+    collections::{BTreeSet, HashMap},
+    io::Write,
+};
+
+#[test]
+fn policy_precedence_and_shape_loss() {
+    for (k, category) in [
+        ("machine_start_gcode", "trusted"),
+        ("printable_area", "machine"),
+        ("retraction_length", "machine"),
+        ("wall_filament", "multimaterial"),
+        ("pressure_advance", "filament"),
+        ("outer_wall_speed", "motion"),
+        ("layer_height", "process"),
+        ("future_option", "unknown"),
+    ] {
+        assert_eq!(settings::classify(k), category, "{k}");
+    }
+    assert_eq!(
+        settings::adapt_shape(&json!("50"), &json!(["100"])).unwrap(),
+        json!(["50"])
+    );
+    assert_eq!(
+        settings::adapt_shape(&json!(["50", "50"]), &json!(["100"])).unwrap(),
+        json!(["50"])
+    );
+    assert!(settings::adapt_shape(&json!(["50", "100"]), &json!("50")).is_err());
+    assert!(settings::adapt_shape(&json!(true), &json!("1")).is_err());
+}
+
+#[test]
+fn trusted_scripts_never_come_from_source() {
+    let source = json!({"layer_height":"0.08","machine_start_gcode":"G28","post_process":["foreign"],"future_option":"x"});
+    let target =
+        json!({"layer_height":"0.2","machine_start_gcode":"START_PRINT","post_process":[]});
+    let (result, report) =
+        settings::merge(source.as_object().unwrap(), target.as_object().unwrap());
+    assert_eq!(result["layer_height"], "0.08");
+    assert_eq!(result["machine_start_gcode"], "START_PRINT");
+    assert_eq!(result["post_process"], json!([]));
+    assert!(!result.contains_key("future_option"));
+    assert!(report.preserved.contains(&"layer_height".into()));
+}
+
+#[test]
+fn palette_selects_material_then_exact_colour() {
+    let s = json!({"filament_colour":["#FF0000","#000000"],"filament_type":["PLA","PLA"]});
+    let t = json!({"filament_colour":["#FFFFFF","#000000"],"filament_type":["PLA","PLA"]});
+    assert_eq!(
+        settings::palette_mapping(s.as_object().unwrap(), t.as_object().unwrap()).unwrap(),
+        vec![0, 1]
+    );
+    let wrong = json!({"filament_colour":["#FFFFFF"],"filament_type":["PETG"]});
+    assert!(settings::palette_mapping(s.as_object().unwrap(), wrong.as_object().unwrap()).is_err());
+}
+
+#[test]
+fn paint_nibbles_cover_split_and_extended_states() {
+    assert_eq!(paint_states(""), Some(BTreeSet::from([0])));
+    assert_eq!(paint_states("4"), Some(BTreeSet::from([1])));
+    assert_eq!(paint_states("6C"), Some(BTreeSet::from([9])));
+    assert!(paint_states("C").is_none());
+    assert!(paint_states("invalid").is_none());
+    assert_eq!(paint_states("841"), Some(BTreeSet::from([1, 2])));
+}
+
+#[test]
+fn translate_keeps_namespace_components_mesh_and_z() {
+    let model=br#"<model xmlns:p="urn:production"><resources><object id="1"><components><component p:path="/3D/part.model" objectid="2"/></components></object></resources><build><item objectid="1" transform="0 1 0 -1 0 0 0 0 1 50 100 5"/></build></model>"#;
+    let out = geometry::translate(model, &HashMap::from([("1".into(), (-50., -100.))])).unwrap();
+    let text = String::from_utf8(out).unwrap();
+    assert!(text.contains("xmlns:p=\"urn:production\""));
+    assert!(text.contains("p:path=\"/3D/part.model\""));
+    assert!(text.contains("transform=\"0 1 0 -1 0 0 0 0 1 0 0 5\""));
+}
+
+#[test]
+fn missing_transform_uses_identity_and_unknown_assignment_fails() {
+    let model = b"<model><build><item objectid='1'/></build></model>";
+    let out = geometry::translate(model, &HashMap::from([("1".into(), (5., 6.))])).unwrap();
+    assert!(String::from_utf8(out)
+        .unwrap()
+        .contains("1 0 0 0 1 0 0 0 1 5 6 0"));
+    assert!(geometry::translate(model, &HashMap::new()).is_err());
+}
+
+#[test]
+fn monochrome_changes_only_colour_and_assignment_metadata() {
+    let model=br#"<model xmlns:p="urn:paint"><triangle p:mmu_segmentation='ABC' paint_color="8" paint_seam="3" paint_supports="4"/></model>"#;
+    let out = String::from_utf8(geometry::remove_paint(model).unwrap()).unwrap();
+    assert!(!out.contains("mmu_segmentation="));
+    assert!(!out.contains("paint_color="));
+    assert!(out.contains("paint_seam=\"3\""));
+    assert!(out.contains("paint_supports=\"4\""));
+    let config=br#"<config><metadata key="extruder" value="3"/><metadata key="wall_filament" value="0"/><metadata key="name" value="keep"/></config>"#;
+    let out = String::from_utf8(geometry::remap_settings(config).unwrap()).unwrap();
+    assert!(out.contains("key=\"extruder\" value=\"1\""));
+    assert!(out.contains("key=\"wall_filament\" value=\"0\""));
+    assert!(out.contains("value=\"keep\""));
+}
+
+#[test]
+fn cycles_fail_instead_of_recursing_forever() {
+    let model=b"<model><resources><object id='1'><components><component objectid='1'/></components></object></resources><build><item objectid='1'/></build></model>";
+    let members = HashMap::from([(project::MODEL.into(), model.to_vec())]);
+    let bed = project::Bed {
+        min_x: 0.,
+        min_y: 0.,
+        max_x: 220.,
+        max_y: 220.,
+    };
+    let plates = std::collections::BTreeMap::from([(1, vec!["1".into()])]);
+    assert!(geometry::shifts(&members, &plates, bed, bed)
+        .unwrap_err()
+        .to_string()
+        .contains("Cyclic"));
+}
+
+#[test]
+fn layer_validator_rejects_text_extra_commands_and_bad_slots() {
+    let original = include_bytes!("../../../rust/fixtures/layer-changes.xml");
+    let plates = std::collections::BTreeMap::from([(1, vec!["1".into()])]);
+    assert_eq!(project::validate_layers(original, 3, &plates).unwrap(), 2);
+    for bad in [
+        String::from_utf8_lossy(original).replace(
+            "gcode=\"tool_change\"",
+            "gcode=\"tool_change\" extra=\"G28\"",
+        ),
+        String::from_utf8_lossy(original).replace("extruder=\"3\"", "extruder=\"4\""),
+        String::from_utf8_lossy(original).replace("<plate_info", "untrusted text<plate_info"),
+    ] {
+        assert!(project::validate_layers(bad.as_bytes(), 3, &plates).is_err());
+    }
+}
+
+#[test]
+fn invalid_archive_and_duplicate_names_fail() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("bad.3mf");
+    std::fs::write(&path, b"not a zip").unwrap();
+    assert!(project::read_members(&path).is_err());
+    // zip's writer rejects duplicates itself. Build a valid archive, then rename
+    // the equal-length second local and central directory filename to the first.
+    let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    for name in ["aaa", "bbb"] {
+        writer
+            .start_file(name, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        writer.write_all(b"x").unwrap();
+    }
+    let mut bytes = writer.finish().unwrap().into_inner();
+    for i in 0..bytes.len() - 2 {
+        if &bytes[i..i + 3] == b"bbb" {
+            bytes[i..i + 3].copy_from_slice(b"aaa");
+        }
+    }
+    std::fs::write(&path, bytes).unwrap();
+    assert!(project::read_members(&path).is_err());
+}
+
+fn fixture_archive(path: &std::path::Path) {
+    let mut writer = zip::ZipWriter::new(std::fs::File::create(path).unwrap());
+    for (name, data) in [
+        (
+            project::SETTINGS,
+            include_bytes!("../../../rust/fixtures/source-settings.json").as_slice(),
+        ),
+        (
+            project::MODEL,
+            include_bytes!("../../../rust/fixtures/main.model").as_slice(),
+        ),
+        (
+            project::MODEL_SETTINGS,
+            include_bytes!("../../../rust/fixtures/model_settings.config").as_slice(),
+        ),
+        (
+            "3D/Objects/part.model",
+            include_bytes!("../../../rust/fixtures/part.model").as_slice(),
+        ),
+    ] {
+        writer
+            .start_file(name, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        writer.write_all(data).unwrap();
+    }
+    writer.finish().unwrap();
+}
+
+#[test]
+fn concurrent_destination_is_never_overwritten_and_temp_is_cleaned() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("source.3mf");
+    fixture_archive(&source);
+    let reference =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../rust/fixtures/reference.json");
+    let output = dir.path().join("output.3mf");
+    let result = converter_core::convert(
+        &source,
+        &reference,
+        &output,
+        converter_core::Options::default(),
+        |p, _| {
+            if p == 92 {
+                std::fs::write(&output, b"concurrent user file").unwrap();
+            }
+        },
+    );
+    assert!(result.is_err());
+    assert_eq!(std::fs::read(&output).unwrap(), b"concurrent user file");
+    assert!(!std::fs::read_dir(dir.path()).unwrap().any(|e| e
+        .unwrap()
+        .file_name()
+        .to_string_lossy()
+        .starts_with(".universal-")));
+}

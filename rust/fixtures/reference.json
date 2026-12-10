@@ -1,0 +1,77 @@
+{
+  "printer_model": "Target",
+  "printable_area": [
+    "-110x-110",
+    "110x-110",
+    "110x110",
+    "-110x110"
+  ],
+  "nozzle_diameter": [
+    "0.4"
+  ],
+  "filament_colour": [
+    "#FFFFFF",
+    "#000000"
+  ],
+  "filament_type": [
+    "PLA",
+    "PLA"
+  ],
+  "filament_settings_id": [
+    "White PLA",
+    "Black PLA"
+  ],
+  "layer_height": "0.2",
+  "initial_layer_print_height": "0.3",
+  "sparse_infill_density": "15%",
+  "wall_loops": "2",
+  "enable_support": "1",
+  "wall_filament": "1",
+  "machine_start_gcode": "START_PRINT",
+  "post_process": [],
+  "pressure_advance": [
+    "0.025",
+    "0.030"
+  ],
+  "fuzzy_skin": "disabled_fuzzy",
+  "ensure_vertical_shell_thickness": [
+    "ensure_all"
+  ],
+  "outer_wall_speed": "80",
+  "future_option": "unknown",
+  "flush_volumes_matrix": [
+    "0",
+    "140",
+    "140",
+    "0"
+  ],
+  "nozzle_temperature": [
+    "220",
+    "215"
+  ],
+  "flush_volumes_vector": [
+    "10",
+    "20",
+    "30",
+    "40"
+  ],
+  "has_filament_switcher": "1",
+  "single_extruder_multi_material": "1",
+  "enable_prime_tower": "1",
+  "different_settings_to_system": [
+    "process_override",
+    "white_override",
+    "black_override",
+    "machine_override"
+  ],
+  "inherits_group": [
+    "Process",
+    "White parent",
+    "Black parent",
+    "Machine"
+  ],
+  "printer_settings_id": "Target printer",
+  "print_settings_id": "Target process",
+  "print_host": "private.local",
+  "printhost_apikey": "test-only-secret"
+}

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<model xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02" xmlns:p="http://schemas.microsoft.com/3dmanufacturing/production/2015/06" unit="millimeter">
+<resources>
+<object id="1"><components><component objectid="10" p:path="/3D/Objects/part.model" transform="0 1 0 -1 0 0 0 0 1 0 0 0"/></components></object>
+<object id="2"><components><component objectid="10" p:path="/3D/Objects/part.model"/></components></object>
+<object id="3"><components><component objectid="10" p:path="/3D/Objects/part.model"/></components></object>
+</resources><build>
+<item objectid="1" transform="1 0 0 0 1 0 0 0 1 50 100 5"/>
+<item objectid="2" transform="1 0 0 0 1 0 0 0 1 90 120 5"/>
+<item objectid="3" transform="1 0 0 0 1 0 0 0 1 420 80 5"/>
+</build></model>

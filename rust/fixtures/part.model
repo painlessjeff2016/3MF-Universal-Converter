@@ -1,0 +1,1 @@
+<model><resources><object id="10"><mesh><vertices><vertex x="-10" y="-20" z="0"/><vertex x="10" y="20" z="10"/><vertex x="0" y="0" z="0"/></vertices><triangles><triangle v1="0" v2="1" v3="2" paint_color="4" paint_supports="ABC" paint_seam="123"/></triangles></mesh></object></resources></model>

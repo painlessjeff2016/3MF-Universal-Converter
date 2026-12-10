@@ -1,0 +1,251 @@
+//! Profile loading and archive validation. Archive entries are never extracted.
+use crate::settings::{first, string, Settings};
+use anyhow::{bail, ensure, Context, Result};
+use serde_json::Value;
+use std::{
+    collections::{HashMap, HashSet},
+    fs::File,
+    io::Read,
+    path::{Path, PathBuf},
+};
+pub const SETTINGS: &str = "Metadata/project_settings.config";
+pub const MODEL: &str = "3D/3dmodel.model";
+pub const MODEL_SETTINGS: &str = "Metadata/model_settings.config";
+pub const LAYERS: &str = "Metadata/custom_gcode_per_layer.xml";
+pub type Members = HashMap<String, Vec<u8>>;
+#[derive(Debug, Clone, Copy)]
+pub struct Bed {
+    pub min_x: f64,
+    pub min_y: f64,
+    pub max_x: f64,
+    pub max_y: f64,
+}
+impl Bed {
+    pub fn width(self) -> f64 {
+        self.max_x - self.min_x
+    }
+    pub fn depth(self) -> f64 {
+        self.max_y - self.min_y
+    }
+    pub fn center(self) -> (f64, f64) {
+        (
+            (self.min_x + self.max_x) / 2.,
+            (self.min_y + self.max_y) / 2.,
+        )
+    }
+}
+pub struct Profile {
+    pub source: PathBuf,
+    pub settings: Settings,
+    pub bed: Bed,
+    pub nozzles: Vec<f64>,
+}
+pub fn number(v: &Value) -> Result<f64> {
+    let x = string(v).parse::<f64>()?;
+    ensure!(x.is_finite(), "Non-finite coordinate or diameter");
+    Ok(x)
+}
+pub fn parse_settings(bytes: &[u8]) -> Result<Settings> {
+    Ok(serde_json::from_str(
+        std::str::from_utf8(bytes)?.trim_start_matches('\u{feff}'),
+    )?)
+}
+pub fn read_members(path: &Path) -> Result<Members> {
+    crate::archive::metadata(path)?;
+    let mut archive = zip::ZipArchive::new(File::open(path)?)?;
+    let mut entries = HashMap::new();
+    for i in 0..archive.len() {
+        let mut f = archive.by_index(i)?;
+        let name = f.name().to_owned();
+        ensure!(
+            !name.starts_with('/') && !name.contains('\\') && !name.split('/').any(|p| p == ".."),
+            "Unsafe archive member: {name}"
+        );
+        ensure!(!entries.contains_key(&name), "Duplicate archive members");
+        let mut data = Vec::new();
+        f.read_to_end(&mut data)
+            .with_context(|| format!("Reading {name}"))?;
+        entries.insert(name, data);
+    }
+    Ok(entries)
+}
+pub fn get<'a>(members: &'a Members, name: &str) -> Result<&'a [u8]> {
+    members
+        .get(name)
+        .map(Vec::as_slice)
+        .ok_or_else(|| anyhow::anyhow!("Missing archive member: {name}"))
+}
+impl Profile {
+    pub fn load(path: &Path) -> Result<Self> {
+        let source = path.canonicalize()?;
+        let ext = path
+            .extension()
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
+            .to_lowercase();
+        let settings = match ext.as_str() {
+            "json" => parse_settings(&std::fs::read(path)?)?,
+            "3mf" => parse_settings(get(&read_members(path)?, SETTINGS)?)?,
+            _ => bail!("Reference must be a .3mf or .json file"),
+        };
+        ensure!(
+            settings
+                .get("printer_model")
+                .is_some_and(|v| !first(v).is_null() && !string(first(v)).is_empty()),
+            "Reference has no printer_model"
+        );
+        let area = crate::settings::array(&settings, "printable_area")?;
+        let mut pts = Vec::new();
+        for v in area {
+            let pair = if let Some(s) = v.as_str() {
+                let coords: Vec<_> = s.to_lowercase().split('x').map(str::to_owned).collect();
+                ensure!(coords.len() == 2, "Invalid bed coordinate");
+                (coords[0].parse::<f64>()?, coords[1].parse::<f64>()?)
+            } else {
+                let a = v
+                    .as_array()
+                    .filter(|a| a.len() == 2)
+                    .context("Invalid bed coordinate")?;
+                (number(&a[0])?, number(&a[1])?)
+            };
+            ensure!(
+                pair.0.is_finite() && pair.1.is_finite(),
+                "Non-finite bed coordinate"
+            );
+            if !pts.contains(&pair) {
+                pts.push(pair);
+            }
+        }
+        ensure!(pts.len() >= 3, "Invalid printable area polygon");
+        let bed = Bed {
+            min_x: pts.iter().map(|p| p.0).fold(f64::INFINITY, f64::min),
+            max_x: pts.iter().map(|p| p.0).fold(f64::NEG_INFINITY, f64::max),
+            min_y: pts.iter().map(|p| p.1).fold(f64::INFINITY, f64::min),
+            max_y: pts.iter().map(|p| p.1).fold(f64::NEG_INFINITY, f64::max),
+        };
+        ensure!(
+            bed.width() > 0. && bed.depth() > 0.,
+            "Invalid bed dimensions"
+        );
+        let nozzle = settings
+            .get("nozzle_diameter")
+            .cloned()
+            .unwrap_or(Value::Array(vec![]));
+        let nozzles = nozzle
+            .as_array()
+            .cloned()
+            .unwrap_or_else(|| vec![nozzle])
+            .iter()
+            .map(number)
+            .collect::<Result<_>>()?;
+        Ok(Self {
+            source,
+            settings,
+            bed,
+            nozzles,
+        })
+    }
+}
+pub fn xml(data: &[u8]) -> Result<roxmltree::Document<'_>> {
+    Ok(roxmltree::Document::parse(std::str::from_utf8(data)?)?)
+}
+pub fn metadata(n: roxmltree::Node<'_, '_>) -> HashMap<String, String> {
+    n.children()
+        .filter(|n| n.has_tag_name("metadata"))
+        .filter_map(|n| Some((n.attribute("key")?.into(), n.attribute("value")?.into())))
+        .collect()
+}
+pub fn validate_layers(
+    data: &[u8],
+    count: usize,
+    plates: &std::collections::BTreeMap<usize, Vec<String>>,
+) -> Result<usize> {
+    let doc = xml(data)?;
+    let root = doc.root_element();
+    ensure!(
+        root.has_tag_name("custom_gcodes_per_layer"),
+        "Unsupported layer metadata root"
+    );
+    fn attrs(n: roxmltree::Node<'_, '_>, allowed: &[&str]) -> Result<()> {
+        ensure!(
+            n.attributes().all(|a| allowed.contains(&a.name())),
+            "Unsupported layer metadata attributes"
+        );
+        ensure!(
+            n.children()
+                .filter(|c| c.is_text())
+                .all(|c| c.text().unwrap_or("").trim().is_empty()),
+            "Unexpected text in layer metadata"
+        );
+        Ok(())
+    }
+    attrs(root, &[])?;
+    let mut seen = HashSet::new();
+    let mut events = 0;
+    for plate in root.children().filter(|n| n.is_element()) {
+        ensure!(
+            plate.has_tag_name("plate"),
+            "Unsupported layer metadata structure"
+        );
+        attrs(plate, &[])?;
+        let info: Vec<_> = plate
+            .children()
+            .filter(|n| n.has_tag_name("plate_info"))
+            .collect();
+        ensure!(
+            info.len() == 1,
+            "Expected one plate_info per layer-change plate"
+        );
+        let pid = info[0].attribute("id").unwrap_or("0").parse::<usize>()?;
+        ensure!(
+            plates.contains_key(&pid) && seen.insert(pid),
+            "Invalid or duplicate layer-change plate"
+        );
+        let mut previous = -1.;
+        for n in plate.children().filter(|n| n.is_element()) {
+            ensure!(
+                !n.children().any(|n| n.is_element()),
+                "Nested layer commands are unsupported"
+            );
+            match n.tag_name().name() {
+                "plate_info" => attrs(n, &["id"])?,
+                "mode" => {
+                    attrs(n, &["value"])?;
+                    ensure!(
+                        ["MultiAsSingle", "SingleExtruder", "MultiExtruder"]
+                            .contains(&n.attribute("value").unwrap_or("")),
+                        "Unsupported layer-change mode"
+                    );
+                }
+                "layer" => {
+                    attrs(n, &["top_z", "type", "extruder", "color", "gcode", "extra"])?;
+                    ensure!(
+                        ["tool_change", "color_change", "colour_change"]
+                            .contains(&n.attribute("gcode").unwrap_or(""))
+                            && n.attribute("type") == Some("2")
+                            && n.attribute("extra").unwrap_or("").is_empty(),
+                        "Unsupported or executable custom layer G-code"
+                    );
+                    let z = n.attribute("top_z").unwrap_or("nan").parse::<f64>()?;
+                    let slot = n.attribute("extruder").unwrap_or("0").parse::<usize>()?;
+                    ensure!(
+                        z.is_finite() && z > 0. && z > previous && slot >= 1 && slot <= count,
+                        "Invalid layer height or filament slot"
+                    );
+                    let c = n.attribute("color").unwrap_or("");
+                    ensure!(
+                        c.is_empty()
+                            || ((c.len() == 7 || c.len() == 9)
+                                && c.starts_with('#')
+                                && c[1..].bytes().all(|b| b.is_ascii_hexdigit())),
+                        "Invalid layer colour"
+                    );
+                    previous = z;
+                    events += 1;
+                }
+                _ => bail!("Unsupported custom layer command"),
+            }
+        }
+    }
+    Ok(events)
+}
