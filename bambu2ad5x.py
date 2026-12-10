@@ -1482,7 +1482,14 @@ def _convert(src, dst, template, keep_speeds, prune_unused=True):
         S = load_settings(src)
     emit_progress(10, "Loading printer template")
     T = load_settings(template)
-    if kind == "ad5x":
+    custom = "AD5X" not in str(T.get("printer_model", "")).upper()
+    if custom:
+        if not T.get("printer_model") or not T.get("printable_area") or len(T.get("nozzle_diameter", [])) != 1 or len(T.get("filament_colour", [])) != 1:
+            raise SystemExit("Experimental custom targets require a single-nozzle, single-filament reference project.")
+        if keep_speeds:
+            raise SystemExit("Custom targets use reference motion settings.")
+        prune_unused = False  # Preserve the entire source palette and slot numbering.
+    elif kind == "ad5x":
         raise SystemExit(f"{src}: already an AD5X project - nothing to do.")
     R = copy.deepcopy(T)
     rep = {"kept": [], "renamed": [], "replaced": [], "discarded": [], "no_equivalent": [], "warn": [],
@@ -1529,29 +1536,36 @@ def _convert(src, dst, template, keep_speeds, prune_unused=True):
 
     # 3) preset names Orca resolves against its installed AD5X system presets
     lh = num(first(S.get("layer_height", "0.2"))) or 0.2
-    R["print_settings_id"] = PROCESS_PRESETS.get(round(lh, 2)) or nearest_preset_name(lh)
-    if PIN_BASE_PRESET:
-        R["print_settings_id"] = PROCESS_PRESETS[PIN_BASE_PRESET]
-    if T.get("printer_settings_id") == "AD5X KilnOS Adaptive Purge - 0.4mm":
-        R["print_settings_id"] = T["default_print_profile"]
-    if round(lh, 2) not in PROCESS_PRESETS:
-        rep["notes"].append(f"no AD5X preset for {lh} mm layers - labelled '{R['print_settings_id']}' (nearest); "
-                            "your layer height itself is kept.")
-    if not keep_speeds:   # template speeds are the 0.20 preset's -> swap in the ones for THIS layer height
-        sp, note = speeds_for_layer(lh)
-        R.update(sp)
-        if note:
-            rep["notes"].append(note)
-    types = fil_vector(S.get("filament_type", ["PLA"] * nfil), nfil, si, fv)
-    names = []
-    # by material TYPE only (like the web converter): PLA -> PLA Basic, PETG -> PETG Pro ... The author's
-    # variant (Matte, Silk, ...) is not guessed from the preset name; the temperatures are still the author's.
-    for t in types:
-        if t not in FILAMENT_PRESETS:
-            rep["warn"].append(f"filament type '{t}' has no AD5X preset in this script - using PLA Basic "
-                               "(check temperatures / pick the right filament in Orca).")
-        names.append(FILAMENT_PRESETS.get(t, FILAMENT_PRESETS["PLA"]))
-    R["filament_settings_id"] = names
+    if not custom:
+        R["print_settings_id"] = PROCESS_PRESETS.get(round(lh, 2)) or nearest_preset_name(lh)
+        if PIN_BASE_PRESET:
+            R["print_settings_id"] = PROCESS_PRESETS[PIN_BASE_PRESET]
+        if T.get("printer_settings_id") == "AD5X KilnOS Adaptive Purge - 0.4mm":
+            R["print_settings_id"] = T["default_print_profile"]
+        if round(lh, 2) not in PROCESS_PRESETS:
+            rep["notes"].append(f"no AD5X preset for {lh} mm layers - labelled '{R['print_settings_id']}' (nearest); "
+                                "your layer height itself is kept.")
+        if not keep_speeds:   # template speeds are the 0.20 preset's -> swap in the ones for THIS layer height
+            sp, note = speeds_for_layer(lh)
+            R.update(sp)
+            if note:
+                rep["notes"].append(note)
+        types = fil_vector(S.get("filament_type", ["PLA"] * nfil), nfil, si, fv)
+        names = []
+        # by material TYPE only (like the web converter): PLA -> PLA Basic, PETG -> PETG Pro ... The author's
+        # variant (Matte, Silk, ...) is not guessed from the preset name; the temperatures are still the author's.
+        for t in types:
+            if t not in FILAMENT_PRESETS:
+                rep["warn"].append(f"filament type '{t}' has no AD5X preset in this script - using PLA Basic "
+                                   "(check temperatures / pick the right filament in Orca).")
+            names.append(FILAMENT_PRESETS.get(t, FILAMENT_PRESETS["PLA"]))
+        R["filament_settings_id"] = names
+
+    else:
+        R["filament_settings_id"] = resize(T.get("filament_settings_id", []), nfil)
+        rep["notes"].append("Experimental custom target: reference filament calibration applied to all source colours.")
+        if set(S.get("filament_type", [])) - set(T.get("filament_type", [])):
+            rep["warn"].append("Source materials differ from reference material; select matching calibrated filament presets before slicing.")
 
     # 4) copy the author's settings
     copied_keys = set()
@@ -1594,6 +1608,8 @@ def _convert(src, dst, template, keep_speeds, prune_unused=True):
     for key, sv in S.items():
         if key in plugin_keys:
             continue  # handled separately above; never inherit arbitrary source commands
+        if custom and (key in PRINTER_OPTS or key in FILAMENT_OPTS or "gcode" in key.lower() or key == "enable_prime_tower"):
+            continue
         if key in HANDLED:
             continue
         tk = RENAMES.get(key, key)
@@ -1664,12 +1680,24 @@ def _convert(src, dst, template, keep_speeds, prune_unused=True):
                                                               else "  (same)" if str(a) == str(b) else ""))
 
     # 5) rebuild different_settings_to_system: [process, filament1..N, printer]  (see build_diff_lists)
-    if PIN_BASE_PRESET and not keep_speeds:
+    if not custom and PIN_BASE_PRESET and not keep_speeds:
         copied_keys |= {k for k in ("sparse_infill_speed", "internal_solid_infill_speed", "gap_infill_speed") if k in R}
     R["different_settings_to_system"] = build_diff_lists(
         copied_keys, nfil,
         "support_object_skip_flush" in copied_keys
         and str(first(R.get("support_object_skip_flush", "0"))) != str(first(T.get("support_object_skip_flush", "0"))))
+
+    if custom:
+        diffs = T.get("different_settings_to_system")
+        parents = T.get("inherits_group")
+        if not isinstance(diffs, list) or len(diffs) != 3 or not isinstance(parents, list) or len(parents) != 3:
+            raise SystemExit("Custom reference needs process, filament and printer preset inheritance metadata.")
+        baseline = [diffs[0]] + [diffs[1]] * nfil + [diffs[-1]]
+        R["different_settings_to_system"] = [";".join(sorted(set(str(a).split(";") + str(b).split(";")) - {""})) for a,b in zip(baseline, R["different_settings_to_system"])]
+        R["inherits_group"] = [parents[0]] + [parents[1]] * nfil + [parents[-1]]
+        lo, hi = num(first(T.get("min_layer_height"))), num(first(T.get("max_layer_height")))
+        if (lo is not None and lh < lo) or (hi is not None and lh > hi):
+            rep["warn"].append("Source layer height is outside target nozzle limits; review before slicing.")
 
     # Keep installed preset inheritance and all trusted KilnOS machine settings.
     # Orca may otherwise resolve factory defaults for unregistered fields.
@@ -1925,7 +1953,7 @@ def _convert(src, dst, template, keep_speeds, prune_unused=True):
                                             "unused one(s) were removed so they don't show up in the slicer"
                                             + (" (prime tower switched off - nothing to purge)." if len(keep_idx) == 1 else "."))
         nfil_out = len(keep_idx) if keep_idx else nfil
-        if nfil_out > 4:
+        if not custom and nfil_out > 4:
             rep["warn"].append(f"{nfil_out} filaments defined but the AD5X IFS has 4 slots - "
                                "assign/merge colours in Orca before slicing.")
 
@@ -1933,6 +1961,16 @@ def _convert(src, dst, template, keep_speeds, prune_unused=True):
         if not prusa and "Metadata/model_settings.config" in names:
             plates = parse_plates(zin.read("Metadata/model_settings.config").decode("utf-8", "replace"))
         pids = sorted(plates) or [1]
+        if custom and nfil > 1:
+            for pid in pids:
+                used = set()
+                ids = plates.get(pid, [])
+                known = bool(ids and fil_info and fil_info["used"] is not None and all(o in fil_info["obj_used"] for o in ids))
+                if known:
+                    for o in ids:
+                        used.update(fil_info["obj_used"][o])
+                if not known or len(used) > 1:
+                    rep["warn"].append(f"Plate {pid}: verify manual filament changes or separate objects before printing; all source colours retained.")
         multi = len(pids) > 1
         obj_plate = {o: p for p, ids in plates.items() for o in ids}
 
@@ -1964,10 +2002,14 @@ def _convert(src, dst, template, keep_speeds, prune_unused=True):
             boxes[pid] = (fit, mod)
 
         shifts = {}
+        min_x = min_y = 0.0
+        if custom:
+            pts = [tuple(map(float, p.split("x"))) for p in R["printable_area"]]
+            min_x, min_y = min(p[0] for p in pts), min(p[1] for p in pts)
         for pid in pids:
             fit = boxes[pid][0]
             if fit and nw:
-                shifts[pid] = (nw / 2 - (fit[0] + fit[2]) / 2, nh / 2 - (fit[1] + fit[3]) / 2)
+                shifts[pid] = (min_x + nw / 2 - (fit[0] + fit[2]) / 2, min_y + nh / 2 - (fit[1] + fit[3]) / 2)
             elif ow:
                 shifts[pid] = ((nw - ow) / 2, (nh - oh) / 2)
             else:
@@ -2091,7 +2133,7 @@ def _convert(src, dst, template, keep_speeds, prune_unused=True):
             rep["warn"].append(f"{lab}the model itself is {mw:.0f} x {mh:.0f} mm - larger than the {nw:.0f} x {nh:.0f} mm "
                                f"AD5X plate, and no rotation helps. In Orca scale it to about {pct}% or less "
                                "(or split it) before slicing.")
-        elif x0 < 0 or y0 < 0 or x1 > nw or y1 > nh:
+        elif x0 < min_x or y0 < min_y or x1 > min_x + nw or y1 > min_y + nh:
             what = "model + prime tower" if mod else "model"
             rep["warn"].append(f"{lab}{what} ({x1 - x0:.0f} x {y1 - y0:.0f} mm) do not fit the "
                                f"{nw:.0f} x {nh:.0f} mm AD5X plate"
