@@ -58,7 +58,11 @@ pub fn read_members(path: &Path) -> Result<Members> {
         let mut f = archive.by_index(i)?;
         let name = f.name().to_owned();
         ensure!(
-            !name.starts_with('/') && !name.contains('\\') && !name.split('/').any(|p| p == ".."),
+            !name.starts_with('/')
+                && !name.contains('\\')
+                && !(name.as_bytes().get(1) == Some(&b':')
+                    && name.as_bytes()[0].is_ascii_alphabetic())
+                && !name.split('/').any(|p| p == ".."),
             "Unsafe archive member: {name}"
         );
         ensure!(!entries.contains_key(&name), "Duplicate archive members");

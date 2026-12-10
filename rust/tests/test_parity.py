@@ -201,7 +201,7 @@ class Parity(unittest.TestCase):
         self.reject()
 
     def test_unsafe_members(self):
-        for name in ('../escape', '/absolute', 'bad\\path'):
+        for name in ('../escape', '/absolute', 'bad\\path', 'C:/absolute', 'C:relative'):
             with self.subTest(name=name):
                 self.members[name] = b'unsafe'
                 source, reference = self.write_inputs()
