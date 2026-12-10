@@ -198,3 +198,70 @@ def merge_settings(source, target):
             report["target_retained"].append(key)
 
     return result, report
+
+
+# Source filament slot assignments are distinct from hardware tool mappings.
+SLOT_ASSIGNMENTS = {
+    "wall_filament", "sparse_infill_filament", "solid_infill_filament",
+    "inner_wall_filament_id", "outer_wall_filament_id",
+    "internal_solid_filament_id", "sparse_infill_filament_id",
+    "top_surface_filament_id", "bottom_surface_filament_id",
+    "support_filament", "support_interface_filament",
+}
+
+
+def expand_palette(settings, source, target, report):
+    """Repeat trusted single-material calibration without losing source slots."""
+    from bambu2ad5x import PER_FILAMENT_EXTRA, BED_RE
+
+    result = deepcopy(settings)
+    colours = source["filament_colour"]
+    count = len(colours)
+    if not count or len(target.get("filament_colour", [])) != 1:
+        raise ValueError("Expected a nonempty source palette and one reference filament")
+
+    for key, value in target.items():
+        if (isinstance(value, list) and len(value) == 1
+                and (key in PER_FILAMENT_EXTRA
+                     or (key in FILAMENT_OPTS and key not in PRINTER_OPTS)
+                     or BED_RE.match(key))):
+            result[key] = [deepcopy(value[0]) for _ in colours]
+
+    for key in ("filament_colour", "filament_multi_colour", "filament_colour_type"):
+        value = source.get(key)
+        if isinstance(value, list) and len(value) == count:
+            result[key] = deepcopy(value)
+        elif key == "filament_colour":
+            raise ValueError("Invalid source palette")
+        elif key in result and key in source:
+            report["warnings"].append(f"{key}: incompatible source vector; review colour metadata")
+
+    result["filament_map"] = ["1"] * count
+    result["filament_self_index"] = [str(i + 1) for i in range(count)]
+    for key in ("flush_volumes_matrix", "flush_volumes_vector"):
+        if key in target or key in source:
+            size = count * count if key.endswith("matrix") else 2 * count
+            # Use the trusted reference's purge defaults, not foreign machine tuning.
+            base = target.get(key, [])
+            if key.endswith("matrix"):
+                result[key] = ["0"] * size
+            else:
+                pair = base[:2] if isinstance(base, list) and len(base) >= 2 else ["0", "0"]
+                result[key] = deepcopy(pair) * count
+
+    for key in SLOT_ASSIGNMENTS:
+        if key not in source or key not in target:
+            continue
+        try:
+            value = adapt_shape(source[key], target[key])
+            indices = value if isinstance(value, list) else [value]
+            if any(not 0 <= int(v) <= count for v in indices):
+                raise ValueError("Filament assignment outside source palette")
+            result[key] = value
+            if key not in report["preserved"]:
+                report["preserved"].append(key)
+            if key in report["target_retained"]:
+                report["target_retained"].remove(key)
+        except (ValueError, TypeError):
+            report["warnings"].append(f"{key}: verify source filament assignment")
+    return result
