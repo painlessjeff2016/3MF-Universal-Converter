@@ -395,7 +395,7 @@ class Pill(tk.Canvas):
 # ------------------------------------------------------------------------------------------ app
 class App(_Base):
     def __init__(self):
-        super().__init__()
+        super().__init__(className="3MFUniversalConverter")
         self.cfg = load_settings()
         have = set(tkfont.families(self))
         self.font = next((f for f in ("Segoe UI Variable Text", "Segoe UI", "SF Pro Text", "Helvetica Neue", "Inter",
