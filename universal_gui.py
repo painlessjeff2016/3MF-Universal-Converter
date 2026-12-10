@@ -198,7 +198,7 @@ def set_app_icon(win):
     Tk only learned to read PNG in 8.6, and macOS system Python still ships Tk 8.5, so try every
     route in turn: Pillow (works on any Tk) -> native PNG (8.6+) -> GIF (8.5) -> Windows .ico.
     """
-    for name in ("appicon.png", os.path.join("assets", "appicon.png")):
+    for name in (os.path.join("assets", "universal-icon.png"), "universal-icon.png"):
         p = asset_path(name)
         if not p or not os.path.isfile(p):
             continue
@@ -214,7 +214,7 @@ def set_app_icon(win):
             except Exception:
                 photo = None
         if photo is None:
-            gif = asset_path("appicon.gif")
+            gif = asset_path(os.path.join("assets", "universal-icon.gif"))
             if gif and os.path.isfile(gif):
                 try:
                     photo = tk.PhotoImage(master=win, file=gif)
@@ -228,7 +228,7 @@ def set_app_icon(win):
             except Exception:
                 pass
     if IS_WIN:                                      # Tk has no iconphoto before 8.6 and no .icns support at all
-        for name in ("appicon.ico", os.path.join("assets", "appicon.ico")):
+        for name in (os.path.join("assets", "universal-icon.ico"), "universal-icon.ico"):
             p = asset_path(name)
             if p and os.path.isfile(p):
                 try:
