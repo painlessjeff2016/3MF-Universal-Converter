@@ -19,6 +19,12 @@ from pathlib import Path
 
 from printer_profile import PrinterProfile
 from geometry import translate_point
+from plate_layout import parse_plate_layout, object_translations
+from monochrome import (
+    remove_color_painting,
+    remap_model_settings,
+    monochrome_settings,
+)
 from settings_policy import merge_settings
 from preset_inheritance import rebuild_inheritance
 from filament_capabilities import detect_capabilities
@@ -41,7 +47,7 @@ def emit_progress(enabled, percent, message):
         )
 
 
-def translate_model(data, source, target):
+def translate_model(data, source, target, shifts=None):
     root = ET.fromstring(data)
 
     if root.get("unit", "millimeter") != "millimeter":
@@ -104,12 +110,22 @@ def translate_model(data, source, target):
         ):
             raise ValueError("Invalid build transformation")
 
-        values[9], values[10] = translate_point(
-            values[9],
-            values[10],
-            source.bed,
-            target.bed,
-        )
+        if shifts is not None:
+            obj = re.search(r'\bobjectid="([^"]+)"', tag)
+
+            if obj is None or obj.group(1) not in shifts:
+                raise ValueError("Missing object plate assignment")
+
+            dx, dy = shifts[obj.group(1)]
+            values[9] += dx
+            values[10] += dy
+        else:
+            values[9], values[10] = translate_point(
+                values[9],
+                values[10],
+                source.bed,
+                target.bed,
+            )
 
         formatted = " ".join(
             f"{v:.12g}" for v in values
@@ -159,7 +175,7 @@ def is_cache(name):
     )
 
 
-def validate_source(archive, source):
+def validate_source(archive, source, force_monochrome=False):
     names = archive.namelist()
 
     if len(names) != len(set(names)):
@@ -185,7 +201,10 @@ def validate_source(archive, source):
 
     colours = source.settings.get("filament_colour")
 
-    if not isinstance(colours, list) or len(colours) != 1:
+    if not isinstance(colours, list) or not colours:
+        raise ValueError("Missing source filament colours")
+
+    if len(colours) != 1 and not force_monochrome:
         raise ValueError(
             "Initial converter supports exactly one filament"
         )
@@ -204,10 +223,17 @@ def validate_source(archive, source):
         if local_name(node.tag) == "plate"
     ]
 
-    if len(plates) != 1:
-        raise ValueError(
-            "Initial converter supports exactly one plate"
-        )
+    if not plates:
+        raise ValueError("No plates found")
+
+    layout = parse_plate_layout(
+        archive.read(MODEL_SETTINGS)
+    )
+
+    # Reject ambiguous repeated object instances.
+    object_translations(
+        layout, source.bed, source.bed
+    )
 
     # Refuse explicitly assigned secondary extruders.
     for node in config.iter():
@@ -215,6 +241,7 @@ def validate_source(archive, source):
             local_name(node.tag) == "metadata"
             and node.get("key") == "extruder"
             and node.get("value") not in {"0", "1"}
+            and not force_monochrome
         ):
             raise ValueError(
                 "Multiple extruder assignments detected"
@@ -232,14 +259,14 @@ def validate_source(archive, source):
             for attribute, value in node.attrib.items():
                 key = local_name(attribute).lower()
 
-                if "paint" in key and value:
+                if key in {"paint_color", "mmu_segmentation"} and value and not force_monochrome:
                     raise ValueError(
                         "Painted models are not supported yet"
                     )
 
 
 def convert(source_path, reference_path, output_path,
-            progress=False):
+            progress=False, force_monochrome=False):
 
     source_path = Path(source_path).expanduser().resolve()
     output_path = Path(output_path).expanduser().resolve()
@@ -288,9 +315,15 @@ def convert(source_path, reference_path, output_path,
             f"target={target.nozzle_diameters}"
         )
 
+    source_types = source.settings.get("filament_type", [])
+    target_types = target.settings.get("filament_type", [])
+
     if (
-        source.settings.get("filament_type")
-        != target.settings.get("filament_type")
+        not isinstance(source_types, list)
+        or not source_types
+        or not isinstance(target_types, list)
+        or len(target_types) != 1
+        or any(t != target_types[0] for t in source_types)
     ):
         raise ValueError(
             "Source and target filament types differ"
@@ -299,7 +332,18 @@ def convert(source_path, reference_path, output_path,
     emit_progress(progress, 10, "Validating source project")
 
     with zipfile.ZipFile(source_path) as archive:
-        validate_source(archive, source)
+        validate_source(
+            archive, source,
+            force_monochrome=force_monochrome,
+        )
+
+        layout = parse_plate_layout(
+            archive.read(MODEL_SETTINGS)
+        )
+
+        shifts = object_translations(
+            layout, source.bed, target.bed
+        )
 
     emit_progress(progress, 20, "Merging process settings")
 
@@ -323,6 +367,16 @@ def convert(source_path, reference_path, output_path,
     if "filament_multi_colour" in settings:
         settings["filament_multi_colour"] = (
             settings["filament_colour"].copy()
+        )
+
+    if force_monochrome:
+        settings = monochrome_settings(
+            settings, target.settings
+        )
+
+        report["warnings"].append(
+            "Explicit monochrome conversion: "
+            "original filament assignments discarded."
         )
 
     settings["enable_prime_tower"] = "0"
@@ -366,7 +420,11 @@ def convert(source_path, reference_path, output_path,
                 src.read(MODEL),
                 source,
                 target,
+                shifts=shifts,
             )
+
+            if force_monochrome:
+                model = remove_color_painting(model)
 
             members = src.infolist()
 
@@ -401,6 +459,10 @@ def convert(source_path, reference_path, output_path,
                             ).encode("utf-8")
                         elif name == MODEL:
                             data = model
+                        elif name == MODEL_SETTINGS and force_monochrome:
+                            data = remap_model_settings(src.read(info))
+                        elif name.endswith(".model") and force_monochrome:
+                            data = remove_color_painting(src.read(info))
                         else:
                             data = src.read(info)
 
@@ -451,6 +513,11 @@ def main():
     parser.add_argument("--reference", required=True)
     parser.add_argument("-o", "--output")
     parser.add_argument("--progress", action="store_true")
+    parser.add_argument(
+        "--force-monochrome",
+        action="store_true",
+        help="Explicitly discard original filament colours",
+    )
 
     args = parser.parse_args()
 
@@ -466,6 +533,7 @@ def main():
             args.reference,
             output,
             progress=args.progress,
+            force_monochrome=args.force_monochrome,
         )
 
         print(f"Saved: {output}")
