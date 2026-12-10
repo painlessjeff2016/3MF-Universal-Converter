@@ -210,23 +210,45 @@ SLOT_ASSIGNMENTS = {
 }
 
 
-def expand_palette(settings, source, target, report):
-    """Repeat trusted single-material calibration without losing source slots."""
+def palette_mapping(source, target):
+    """Match exact material and colour first, otherwise first same-material slot."""
+    colours = source.get("filament_colour", [])
+    refs = target.get("filament_colour", [])
+    types = source.get("filament_type", [])
+    ref_types = target.get("filament_type", [])
+    if not colours or not refs or len(types) != len(colours) or len(ref_types) != len(refs):
+        raise ValueError("Invalid source or reference filament palette")
+    mapping = []
+    for colour, material in zip(colours, types):
+        candidates = [i for i, t in enumerate(ref_types) if t == material]
+        if not candidates:
+            raise ValueError(f"No reference calibration for material {material}")
+        mapping.append(next((i for i in candidates if str(refs[i]).lower() == str(colour).lower()), candidates[0]))
+    return mapping
+
+
+def expand_palette(settings, source, target, report, mapping=None):
+    """Map trusted reference calibration to every source colour slot."""
     from bambu2ad5x import PER_FILAMENT_EXTRA, BED_RE
 
     result = deepcopy(settings)
     colours = source["filament_colour"]
     count = len(colours)
-    if not count or len(target.get("filament_colour", [])) != 1:
-        raise ValueError("Expected a nonempty source palette and one reference filament")
-
+    ref_count = len(target["filament_colour"])
+    mapping = palette_mapping(source, target) if mapping is None else mapping
     for key, value in target.items():
-        if (isinstance(value, list) and len(value) == 1
+        if (isinstance(value, list)
                 and (key in PER_FILAMENT_EXTRA
                      or (key in FILAMENT_OPTS and key not in PRINTER_OPTS)
                      or BED_RE.match(key))):
-            result[key] = [deepcopy(value[0]) for _ in colours]
-
+            if len(value) == ref_count:
+                result[key] = [deepcopy(value[i]) for i in mapping]
+            elif len(value) == 1:
+                result[key] = [deepcopy(value[0]) for _ in colours]
+    if ref_count > 1:
+        for i, ref in enumerate(mapping):
+            if str(colours[i]).lower() != str(target["filament_colour"][ref]).lower():
+                report["warnings"].append(f"Filament {i+1}: no exact colour match; using reference calibration {ref+1}.")
     for key in ("filament_colour", "filament_multi_colour", "filament_colour_type"):
         value = source.get(key)
         if isinstance(value, list) and len(value) == count:
@@ -246,8 +268,10 @@ def expand_palette(settings, source, target, report):
             if key.endswith("matrix"):
                 result[key] = ["0" if i == j else "140" for i in range(count) for j in range(count)]
             else:
-                pair = base[:2] if isinstance(base, list) and len(base) >= 2 else ["0", "0"]
-                result[key] = deepcopy(pair) * count
+                if isinstance(base, list) and len(base) == 2 * ref_count:
+                    result[key] = [deepcopy(base[2*i+j]) for i in mapping for j in (0, 1)]
+                else:
+                    result[key] = ["0", "0"] * count
 
     if count > 1:
         report["warnings"].append("Filament purge calibration is not validated; configure purge volumes if using automatic changes.")
