@@ -28,6 +28,7 @@ from monochrome import (
 from settings_policy import merge_settings, expand_palette
 from preset_inheritance import rebuild_inheritance
 from filament_capabilities import detect_capabilities, plate_warnings
+from layer_changes import LAYER_FILE, validate_layer_changes
 
 SETTINGS = "Metadata/project_settings.config"
 MODEL = "3D/3dmodel.model"
@@ -204,11 +205,6 @@ def validate_source(archive, source, force_monochrome=False):
     if not isinstance(colours, list) or not colours:
         raise ValueError("Missing source filament colours")
 
-    if "Metadata/custom_gcode_per_layer.xml" in names:
-        raise ValueError(
-            "Custom layer G-code is not supported yet"
-        )
-
     config = ET.fromstring(
         archive.read(MODEL_SETTINGS)
     )
@@ -224,6 +220,11 @@ def validate_source(archive, source, force_monochrome=False):
     layout = parse_plate_layout(
         archive.read(MODEL_SETTINGS)
     )
+
+    if LAYER_FILE in names:
+        if force_monochrome:
+            raise ValueError("Explicit monochrome conversion of layer-change projects is not supported")
+        validate_layer_changes(archive.read(LAYER_FILE), len(colours), layout)
 
     # Reject ambiguous repeated object instances.
     object_translations(
@@ -324,6 +325,15 @@ def convert(source_path, reference_path, output_path,
         )
         if not force_monochrome:
             warnings.extend(plate_warnings(archive, source.settings, layout, capabilities))
+        if LAYER_FILE in archive.namelist():
+            events = validate_layer_changes(
+                archive.read(LAYER_FILE), len(source.settings["filament_colour"]), layout
+            )
+            if events:
+                warnings.append(f"Preserved {len(events)} layer colour transitions. Verify layer heights and target filament-change behavior in OrcaSlicer.")
+                if capabilities.automatic_switching is not True:
+                    warnings.append("Manual filament changes required; preserved tool-change metadata does not guarantee a pause. Verify or configure target-compatible pauses before printing.")
+
 
     emit_progress(progress, 20, "Merging process settings")
 
