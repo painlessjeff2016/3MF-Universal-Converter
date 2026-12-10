@@ -63,6 +63,9 @@ class Parity(unittest.TestCase):
                 info.external_attr = 0o100640 << 16
                 info.compress_type = zipfile.ZIP_DEFLATED
                 info.comment = b'entry comment'
+                # ZipInfo normalizes backslashes on Windows at construction.
+                # Keep exact archive bytes for the unsafe-name regression tests.
+                info.filename = info.orig_filename = name
                 archive.writestr(info, data)
         return source, reference
 
@@ -201,7 +204,16 @@ class Parity(unittest.TestCase):
         for name in ('../escape', '/absolute', 'bad\\path'):
             with self.subTest(name=name):
                 self.members[name] = b'unsafe'
-                self.reject()
+                source, reference = self.write_inputs()
+                with zipfile.ZipFile(source) as z:
+                    self.assertIn(name, [info.orig_filename for info in z.infolist()])
+                # Python's Path.is_absolute differs for '/absolute' on Windows.
+                # Native ZIP validation must reject it on every platform.
+                output = self.path/'unsafe.3mf'
+                result = self.native(source, reference, output)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('Unsafe archive member:', result.stderr)
+                self.assertFalse(output.exists())
                 del self.members[name]
 
     def test_bad_transform(self):

@@ -73,7 +73,9 @@ suite checks it against the live baseline so drift fails visibly.
 - Projects and XML trees are currently read into memory; large mesh performance
   and memory use need benchmarking before making any speed claims. Component
   cycles and nesting beyond 128 active components fail explicitly. Invalid or
-  non-finite geometry can fail more strictly than the Python reference.
+  non-finite geometry can fail more strictly than the Python reference. ZIP
+  absolute-name rejection is platform-independent, including Windows rooted
+  paths that the Python baseline's `Path.is_absolute` does not classify as absolute.
 - GUI (`egui`/`eframe`), desktop integration, installers and release packaging
   are deferred until the remaining parity and real-project checks are resolved.
 
