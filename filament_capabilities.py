@@ -48,11 +48,9 @@ def detect_capabilities(profile, *, max_slots=None,
 
     switcher = settings.get("has_filament_switcher")
 
-    if switcher is not None:
-        automatic = enabled(switcher)
-    elif enabled(settings.get(
-        "single_extruder_multi_material"
-    )):
+    if enabled(switcher):
+        automatic = True
+    elif enabled(settings.get("single_extruder_multi_material")):
         automatic = None
     else:
         automatic = False
@@ -96,8 +94,10 @@ def plate_warnings(archive, settings, layout, capabilities):
         used = set().union(*(info["obj_used"][o] for o in objects)) if known else set()
         if not known:
             warnings.append(f"Plate {plate_id}: filament usage uncertain; verify before printing.")
-        elif len(used) > 1 and capabilities.automatic_switching is not True:
+        elif len(used) > 1 and capabilities.automatic_switching is False:
             warnings.append(f"Plate {plate_id}: {len(used)} colours require manual changes or rearrangement; assignments retained.")
+        elif len(used) > 1 and capabilities.automatic_switching is None:
+            warnings.append(f"Plate {plate_id}: verify automatic filament switching; reference capability is unconfirmed.")
         elif capabilities.max_slots is not None and len(used) > capabilities.max_slots:
             warnings.append(f"Plate {plate_id}: exceeds confirmed filament capacity; review mapping.")
     return warnings
