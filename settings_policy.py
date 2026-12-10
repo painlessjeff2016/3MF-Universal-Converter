@@ -236,12 +236,37 @@ def expand_palette(settings, source, target, report, mapping=None):
     count = len(colours)
     ref_count = len(target["filament_colour"])
     mapping = palette_mapping(source, target) if mapping is None else mapping
+    # Orca may serialize several calibration variants per filament. The
+    # self-index vector identifies which logical filament owns each row.
+    indices = target.get("filament_self_index", [])
+    variants = target.get("filament_extruder_variant", [])
+    rows = []
+    if len(indices) > ref_count:
+        if len(variants) != len(indices):
+            raise ValueError("Inconsistent reference calibration variant metadata")
+        owners = [int(i) for i in indices]
+        if any(not 1 <= i <= ref_count for i in owners):
+            raise ValueError("Invalid reference calibration self-index")
+        groups = [[j for j, owner in enumerate(owners) if owner == i+1]
+                  for i in range(ref_count)]
+        if any(not group for group in groups):
+            raise ValueError("Missing reference calibration variant rows")
+        rows = [j for i in mapping for j in groups[i]]
+        new_indices = [str(slot+1) for slot, i in enumerate(mapping) for _ in groups[i]]
+    extra_slot_keys = {
+        "filament_nozzle_map", "filament_volume_map", "filament_is_mixed",
+        "filament_mixed_components", "filament_mixed_gradient",
+        "filament_mixed_gradient_curve", "filament_mixed_gradient_per_part",
+        "filament_mixed_gradient_range", "filament_mixed_sublayer_ratios",
+    }
     for key, value in target.items():
         if (isinstance(value, list)
-                and (key in PER_FILAMENT_EXTRA
+                and (key in PER_FILAMENT_EXTRA or key in extra_slot_keys
                      or (key in FILAMENT_OPTS and key not in PRINTER_OPTS)
                      or BED_RE.match(key))):
-            if len(value) == ref_count:
+            if rows and len(value) == len(indices):
+                result[key] = [deepcopy(value[j]) for j in rows]
+            elif len(value) == ref_count:
                 result[key] = [deepcopy(value[i]) for i in mapping]
             elif len(value) == 1:
                 result[key] = [deepcopy(value[0]) for _ in colours]
@@ -259,7 +284,7 @@ def expand_palette(settings, source, target, report, mapping=None):
             report["warnings"].append(f"{key}: incompatible source vector; review colour metadata")
 
     result["filament_map"] = ["1"] * count
-    result["filament_self_index"] = [str(i + 1) for i in range(count)]
+    result["filament_self_index"] = new_indices if rows else [str(i + 1) for i in range(count)]
     for key in ("flush_volumes_matrix", "flush_volumes_vector"):
         if key in target or key in source:
             size = count * count if key.endswith("matrix") else 2 * count
