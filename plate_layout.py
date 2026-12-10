@@ -2,7 +2,8 @@
 
 import xml.etree.ElementTree as ET
 
-from bambu2ad5x import plate_origin
+from bambu2ad5x import plate_origin, bambu_bbox
+import math
 
 
 def local_name(tag):
@@ -93,3 +94,24 @@ def object_translations(plates, source, target):
             result[object_id] = (tx - sx, ty - sy)
 
     return result
+
+
+def centered_object_translations(archive, plates, source, target):
+    """Center each plate's combined world-space mesh bounds, without rearranging."""
+    shifts = object_translations(plates, source, target)
+    warnings = []
+    for plate_id, objects in plates.items():
+        if not objects:
+            continue
+        bbox = bambu_bbox(archive, set(objects))
+        if bbox is None or len(bbox) != 4 or not all(math.isfinite(v) for v in bbox):
+            warnings.append(f"Plate {plate_id}: mesh bounds unavailable; retained relative positioning.")
+            continue
+        x0, y0, x1, y1 = bbox
+        tx, ty = plate_center(plate_id, len(plates), target)
+        dx, dy = tx - (x0 + x1) / 2, ty - (y0 + y1) / 2
+        for object_id in objects:
+            shifts[object_id] = (dx, dy)
+        if x1 - x0 > target.width or y1 - y0 > target.depth:
+            warnings.append(f"Plate {plate_id}: combined models exceed target bed dimensions; rearrange before slicing.")
+    return shifts, warnings
