@@ -40,7 +40,9 @@ def local_name(tag):
 
 
 def emit_progress(enabled, percent, message):
-    if enabled:
+    if callable(enabled):
+        enabled(int(percent), message)
+    elif enabled:
         print(
             f"3MF_PROGRESS|{int(percent)}|{message}",
             file=sys.stderr,
