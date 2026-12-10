@@ -216,3 +216,64 @@ fn concurrent_destination_is_never_overwritten_and_temp_is_cleaned() {
         .to_string_lossy()
         .starts_with(".universal-")));
 }
+
+#[test]
+fn streaming_edits_use_attribute_spans_not_lookalikes_in_comments_or_values() {
+    let model=br#"<model xmlns:x="urn:extension"><!-- paint_color="8" --><build><item objectid="1" extension=' transform="bogus"' x:transform="extension" transform="1 0 0 0 1 0 0 0 1 2 3 4"/></build></model>"#;
+    let out = String::from_utf8(
+        geometry::translate(model, &HashMap::from([("1".into(), (5., 6.))])).unwrap(),
+    )
+    .unwrap();
+    assert!(out.contains("extension=' transform=\"bogus\"'"));
+    assert!(out.contains("x:transform=\"extension\""));
+    assert!(out.contains("transform=\"1 0 0 0 1 0 0 0 1 7 9 4\""));
+    let out = String::from_utf8(geometry::remove_paint(model).unwrap()).unwrap();
+    assert!(out.contains("<!-- paint_color=\"8\" -->"));
+}
+
+#[test]
+fn streaming_xml_rejects_malformed_documents_before_publishing() {
+    for model in [
+        "<model/><model/>",
+        "<model><mesh></model>",
+        "<model><x:item/></model>",
+        "<model a='1' a='2'/>",
+        "<model>&undefined;</model>",
+        "<model>\u{0}</model>",
+        "<model value='<raw'/>",
+        "<model>",
+        "<model><1bad/></model>",
+        "<model 1bad='value'/>",
+        "<model>&#0;</model>",
+        "<model value='&#xFFFF;'/>",
+        "<model xmlns:x='urn:same' xmlns:y='urn:same' x:a='1' y:a='2'/>",
+    ] {
+        assert!(
+            geometry::remove_paint(model.as_bytes()).is_err(),
+            "{model:?}"
+        );
+    }
+}
+
+#[test]
+fn many_painted_triangles_are_edited_in_one_pass() {
+    let mut model = String::from("<model><mesh>");
+    for _ in 0..10_000 {
+        model.push_str("<triangle paint_color='4' paint_supports='keep'/>");
+    }
+    model.push_str("</mesh></model>");
+    let out = String::from_utf8(geometry::remove_paint(model.as_bytes()).unwrap()).unwrap();
+    assert!(!out.contains("paint_color="));
+    assert_eq!(out.matches("paint_supports='keep'").count(), 10_000);
+}
+
+#[test]
+fn build_items_must_belong_to_the_root_build_section() {
+    let shifts = HashMap::from([("1".into(), (0., 0.))]);
+    for model in [
+        "<model><wrapper><build><item objectid='1'/></build></wrapper></model>",
+        "<model><build><item objectid='1'/></build><item objectid='1'/></model>",
+    ] {
+        assert!(geometry::translate(model.as_bytes(), &shifts).is_err());
+    }
+}

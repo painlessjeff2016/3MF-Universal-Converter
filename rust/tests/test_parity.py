@@ -3,9 +3,11 @@
 Run after cargo build --workspace: python3 -m unittest discover -s rust/tests -v
 No printer, GUI, external files or third-party Python modules are needed.
 """
+from copy import deepcopy
 from pathlib import Path
 import json
 import os
+import struct
 import subprocess
 import sys
 import tempfile
@@ -37,6 +39,8 @@ class Parity(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory(prefix='rust-parity-')
         self.addCleanup(self.tmp.cleanup)
         self.path = Path(self.tmp.name)
+        self.compression = zipfile.ZIP_DEFLATED
+        self.zip_extra = b''
         self.source_settings = json.loads((FIXTURES/'source-settings.json').read_text())
         self.reference = json.loads((FIXTURES/'reference.json').read_text())
         self.members = {
@@ -55,13 +59,14 @@ class Parity(unittest.TestCase):
         source = self.path/'source with spaces é.3mf'
         reference = self.path/'reference.json'
         reference.write_text(json.dumps(self.reference), encoding='utf-8')
-        with zipfile.ZipFile(source, 'w', zipfile.ZIP_DEFLATED) as archive:
+        with zipfile.ZipFile(source, 'w', self.compression) as archive:
             archive.comment = b'Preserve archive comment'
-            archive.writestr('Metadata/project_settings.config', json.dumps(self.source_settings))
-            for name, data in self.members.items():
+            payloads = {'Metadata/project_settings.config': json.dumps(self.source_settings).encode(), **self.members}
+            for name, data in payloads.items():
                 info = zipfile.ZipInfo(name, date_time=(2020, 2, 3, 4, 5, 6))
                 info.external_attr = 0o100640 << 16
-                info.compress_type = zipfile.ZIP_DEFLATED
+                info.compress_type = self.compression
+                info.extra = self.zip_extra
                 info.comment = b'entry comment'
                 # ZipInfo normalizes backslashes on Windows at construction.
                 # Keep exact archive bytes for the unsafe-name regression tests.
@@ -76,7 +81,8 @@ class Parity(unittest.TestCase):
         source, reference = self.write_inputs()
         original_source = source.read_bytes()
         original_reference = reference.read_bytes()
-        pyout, rsout = self.path/'python.3mf', self.path/'rust.3mf'
+        self.case_number = getattr(self, 'case_number', 0) + 1
+        pyout, rsout = self.path/f'python-{self.case_number}.3mf', self.path/f'rust-{self.case_number}.3mf'
         report = convert(source, reference, pyout, force_monochrome=monochrome)
         native = self.native(source, reference, rsout, *(['--force-monochrome'] if monochrome else []), '--progress')
         self.assertEqual(native.returncode, 0, native.stderr)
@@ -98,6 +104,7 @@ class Parity(unittest.TestCase):
                 self.assertEqual(original.getinfo(name).date_time, r.getinfo(name).date_time)
                 self.assertEqual(original.getinfo(name).external_attr, r.getinfo(name).external_attr)
                 self.assertEqual(original.getinfo(name).comment, r.getinfo(name).comment)
+                self.assertEqual(p.getinfo(name).extra, r.getinfo(name).extra)
         self.assertEqual(source.read_bytes(), original_source)
         self.assertEqual(reference.read_bytes(), original_reference)
         return rsout
@@ -276,6 +283,76 @@ class Parity(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('Duplicate archive members', result.stderr)
         self.assertFalse(output.exists())
+
+    def test_zip_extra_fields(self):
+        unknown = struct.pack('<HH', 0xCAFE, 5) + b'\x00\xffabc'
+        timestamp = struct.pack('<HHBI', 0x5455, 5, 1, 1700000000)
+        ntfs = struct.pack('<HHIHHQQQ', 0x000A, 32, 0, 1, 24, *([133444736000000000]*3))
+        self.zip_extra = unknown + timestamp + ntfs
+        self.compare()
+
+    def test_zip_compression_codecs(self):
+        for codec in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED, zipfile.ZIP_BZIP2, zipfile.ZIP_LZMA):
+            with self.subTest(codec=codec):
+                self.compression = codec
+                self.compare()
+
+    def test_namespaced_painted_filament_usage(self):
+        self.reference.update(has_filament_switcher='0', single_extruder_multi_material='0')
+        self.members['3D/Objects/part.model'] = self.members['3D/Objects/part.model'].replace(b'<model>', b'<model xmlns:slic3rpe="urn:paint">').replace(b'paint_color="4"', b'slic3rpe:mmu_segmentation="4"')
+        self.compare()
+
+    def test_inline_mesh_and_nested_components(self):
+        part = self.members['3D/Objects/part.model']
+        mesh = part[part.index(b'<mesh>'):part.index(b'</mesh>')+7]
+        model = self.members['3D/3dmodel.model']
+        # Store geometry in the root and compose two transforms before build placement.
+        model = model.replace(b'<resources>', b'<resources><object id="10">'+mesh+b'</object><object id="11"><components><component objectid="10" transform="2 0 0 0 2 0 0 0 1 7 8 9"/></components></object>')
+        model = model.replace(b'objectid="10" p:path="/3D/Objects/part.model"', b'objectid="11"')
+        self.members['3D/3dmodel.model'] = model
+        del self.members['3D/Objects/part.model']
+        self.compare()
+
+    def test_quoted_xml_and_unknown_extensions_preserved(self):
+        self.members['3D/3dmodel.model'] = self.members['3D/3dmodel.model'].replace(b'<build>', b'<!-- transform="do not edit" --><build>')
+        self.members['Custom/extension.xml'] = b'<extension opaque="yes">unchanged</extension>'
+        self.compare()
+
+    def test_all_process_keys_and_json_shapes(self):
+        # Exercise every classified process option, not only common string settings.
+        cases = [('source', 'target'), (1, 2), (1, 2.0), (1.0, 2),
+                 (True, False), (None, None), ({'value': 1}, {'value': 2}),
+                 (['source'], 'target'), ('source', ['target']),
+                 (['a', 'a'], ['b']), (['a', 'b'], ['b']),
+                 ([True, 1], ['target']), ([1, 1.0], ['target']),
+                 ([9007199254740993, 9007199254740992.0], ['target'])]
+        original_s, original_t = deepcopy(self.source_settings), deepcopy(self.reference)
+        for source, target in cases:
+            with self.subTest(source=source, target=target):
+                self.source_settings, self.reference = deepcopy(original_s), deepcopy(original_t)
+                for key in bambu2ad5x.PRINT_OPTS:
+                    if settings_policy.classify(key) == 'process':
+                        self.source_settings[key] = deepcopy(source)
+                        self.reference[key] = deepcopy(target)
+                self.compare()
+
+    def test_numeric_and_whitespace_slot_assignments(self):
+        original_s, original_t = deepcopy(self.source_settings), deepcopy(self.reference)
+        for value, target in [(1.8, 0.0), (True, False), (' +2 ', '1'), (0, 1)]:
+            with self.subTest(value=value):
+                self.source_settings, self.reference = deepcopy(original_s), deepcopy(original_t)
+                for key in settings_policy.SLOT_ASSIGNMENTS:
+                    self.source_settings[key], self.reference[key] = value, target
+                self.compare()
+
+    def test_numeric_calibration_row_owners(self):
+        self.reference.update(filament_self_index=[1.0, 1, 2.0, 2], filament_extruder_variant=['0', '1', '0', '1'], nozzle_temperature=['220', '225', '210', '215'])
+        self.compare()
+
+    def test_target_integrations_truthiness(self):
+        self.reference['post_process'] = 0
+        self.reference['plugins'] = {}
+        self.compare()
 
     def test_policy_snapshot_matches_baseline(self):
         names = dict(print=bambu2ad5x.PRINT_OPTS, filament=bambu2ad5x.FILAMENT_OPTS, printer=bambu2ad5x.PRINTER_OPTS, extra=bambu2ad5x.PER_FILAMENT_EXTRA, trusted=settings_policy.TRUSTED_ONLY, multimaterial=settings_policy.MULTIMATERIAL, protected=settings_policy.PROTECTED_AUTHOR, slots=settings_policy.SLOT_ASSIGNMENTS)

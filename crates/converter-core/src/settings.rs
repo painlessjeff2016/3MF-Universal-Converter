@@ -71,11 +71,83 @@ pub fn array<'a>(s: &'a Settings, k: &str) -> Result<&'a Vec<Value>> {
 pub fn enabled(v: &Value) -> bool {
     ["1", "true", "yes", "enabled"].contains(&string(first(v)).trim().to_lowercase().as_str())
 }
+/// Python equality treats booleans, integers and equal floats as equivalent in containers.
+fn python_equal(a: &Value, b: &Value) -> bool {
+    fn integer(v: &Value) -> Option<i128> {
+        match v {
+            Value::Bool(v) => Some(i128::from(*v)),
+            Value::Number(n) if !n.is_f64() => n
+                .as_i64()
+                .map(i128::from)
+                .or_else(|| n.as_u64().map(i128::from)),
+            _ => None,
+        }
+    }
+    match (a, b) {
+        (Value::Array(a), Value::Array(b)) => {
+            a.len() == b.len() && a.iter().zip(b).all(|(a, b)| python_equal(a, b))
+        }
+        (Value::Object(a), Value::Object(b)) => {
+            a.len() == b.len()
+                && a.iter()
+                    .all(|(k, a)| b.get(k).is_some_and(|b| python_equal(a, b)))
+        }
+        _ if (a.is_number() || a.is_boolean()) && (b.is_number() || b.is_boolean()) => {
+            match (integer(a), integer(b)) {
+                (Some(a), Some(b)) => a == b,
+                (Some(i), None) => b
+                    .as_f64()
+                    .is_some_and(|f| f.fract() == 0. && f as i128 == i),
+                (None, Some(i)) => a
+                    .as_f64()
+                    .is_some_and(|f| f.fract() == 0. && f as i128 == i),
+                (None, None) => a.as_f64() == b.as_f64(),
+            }
+        }
+        _ => a == b,
+    }
+}
+/// Slicer indices use Python int(): numeric values truncate, strings are base-ten integers.
+fn integer(v: &Value) -> Result<i128> {
+    match v {
+        Value::Bool(v) => Ok(i128::from(*v)),
+        Value::Number(n) => {
+            if let Some(i) = n.as_i64() {
+                Ok(i128::from(i))
+            } else if let Some(i) = n.as_u64() {
+                Ok(i128::from(i))
+            } else {
+                let f = n
+                    .as_f64()
+                    .ok_or_else(|| anyhow::anyhow!("Invalid filament index"))?;
+                ensure!(f.is_finite(), "Invalid filament index");
+                Ok(f as i128)
+            }
+        }
+        Value::String(s) => {
+            let s = s.trim();
+            let digits = s.trim_start_matches(['+', '-']);
+            ensure!(!digits.is_empty()&&digits.split('_').all(|group|!group.is_empty()&&group.bytes().all(|b|b.is_ascii_digit())),"Invalid filament index");
+            Ok(s.replace('_', "").parse()?)
+        }
+        _ => bail!("Invalid filament index"),
+    }
+}
+pub fn truthy(v: &Value) -> bool {
+    match v {
+        Value::Null => false,
+        Value::Bool(b) => *b,
+        Value::String(s) => !s.is_empty(),
+        Value::Array(a) => !a.is_empty(),
+        Value::Object(o) => !o.is_empty(),
+        Value::Number(n) => n.as_f64().is_some_and(|n| n != 0.),
+    }
+}
 pub fn adapt_shape(v: &Value, t: &Value) -> Result<Value> {
     if let Some(ta) = t.as_array() {
         if let Some(va) = v.as_array() {
             if va.len() != ta.len() {
-                if ta.len() == 1 && !va.is_empty() && va.iter().all(|x| x == &va[0]) {
+                if ta.len() == 1 && !va.is_empty() && va.iter().all(|x| python_equal(x, &va[0])) {
                     return Ok(json!([va[0]]));
                 }
                 bail!("Incompatible vector length");
@@ -93,7 +165,7 @@ pub fn adapt_shape(v: &Value, t: &Value) -> Result<Value> {
     };
     ensure!(
         std::mem::discriminant(v) == std::mem::discriminant(t)
-            && (!v.is_number() || v.is_i64() == t.is_i64()),
+            && (!v.is_number() || v.is_f64() == t.is_f64()),
         "Incompatible scalar types"
     );
     Ok(v.clone())
@@ -133,7 +205,7 @@ pub fn merge(source: &Settings, target: &Settings) -> (Settings, Report) {
                     a = t.clone();
                 }
                 a = normalize(k, a);
-                if a == *v {
+                if python_equal(&a, v) {
                     report.preserved.push(k.clone());
                 } else {
                     report.adapted.push(k.clone());
@@ -167,7 +239,7 @@ pub fn palette_mapping(s: &Settings, t: &Settings) -> Result<Vec<usize>> {
             let candidates: Vec<_> = rt
                 .iter()
                 .enumerate()
-                .filter(|(_, v)| *v == m)
+                .filter(|(_, v)| python_equal(v, m))
                 .map(|(i, _)| i)
                 .collect();
             let fallback = *candidates.first().ok_or_else(|| {
@@ -208,12 +280,9 @@ pub fn expand(
             variants.len() == indices.len(),
             "Inconsistent reference calibration variant metadata"
         );
-        let owners: Vec<usize> = indices
-            .iter()
-            .map(|v| string(v).parse())
-            .collect::<std::result::Result<_, _>>()?;
+        let owners = indices.iter().map(integer).collect::<Result<Vec<_>>>()?;
         ensure!(
-            owners.iter().all(|&i| i >= 1 && i <= nr),
+            owners.iter().all(|&i| i >= 1 && i <= nr as i128),
             "Invalid reference calibration self-index"
         );
         let groups: Vec<Vec<usize>> = (1..=nr)
@@ -221,7 +290,7 @@ pub fn expand(
                 owners
                     .iter()
                     .enumerate()
-                    .filter(|(_, o)| **o == i)
+                    .filter(|(_, o)| **o == i as i128)
                     .map(|(j, _)| j)
                     .collect()
             })
@@ -340,9 +409,8 @@ pub fn expand(
             let adapted = adapt_shape(v, tv).and_then(|v| {
                 let a = v.as_array().cloned().unwrap_or_else(|| vec![v.clone()]);
                 ensure!(
-                    a.iter().all(|x| string(x)
-                        .parse::<i64>()
-                        .is_ok_and(|i| i >= 0 && i <= n as i64)),
+                    a.iter()
+                        .all(|x| integer(x).is_ok_and(|i| i >= 0 && i <= n as i128)),
                     "Filament assignment outside source palette"
                 );
                 Ok(v)

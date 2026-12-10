@@ -6,13 +6,6 @@ use crate::{
 };
 use anyhow::{ensure, Context, Result};
 use std::collections::{BTreeSet, HashMap, HashSet};
-#[derive(Default)]
-struct Scan {
-    triangles: usize,
-    counts: HashMap<usize, usize>,
-    components: Vec<(String, Option<String>)>,
-    bad: bool,
-}
 pub fn paint_states(code: &str) -> Option<BTreeSet<usize>> {
     if code.is_empty() {
         return Some(BTreeSet::from([0]));
@@ -42,64 +35,23 @@ pub fn paint_states(code: &str) -> Option<BTreeSet<usize>> {
     }
     Some(out)
 }
-type ModelScans = HashMap<String, HashMap<String, Scan>>;
+type ModelScans = HashMap<String, HashMap<String, crate::model::Object>>;
 fn scans(m: &Members) -> Result<(HashSet<String>, ModelScans)> {
     let mut painted = HashSet::new();
-    let mut docs = HashMap::new();
+    let mut scans = HashMap::new();
     for (name, data) in m {
         if name.to_lowercase().ends_with(".model") {
-            let doc = project::xml(data)?;
-            if doc.descendants().any(|n| {
-                n.attributes()
-                    .any(|a| ["paint_color", "mmu_segmentation"].contains(&a.name()))
-            }) {
+            let index = crate::model::parse(data, false)?;
+            if index.painted {
                 painted.insert(name.clone());
             }
-            docs.insert(name.clone(), doc);
+            scans.insert(name.clone(), index.objects);
         }
     }
-    let mut scans = HashMap::new();
-    if !painted.is_empty() {
-        for (name, doc) in docs {
-            if name != MODEL && !painted.contains(&name) {
-                continue;
-            }
-            let mut objects = HashMap::new();
-            for n in doc.descendants().filter(|n| n.has_tag_name("object")) {
-                let Some(id) = n.attribute("id") else {
-                    continue;
-                };
-                let mut scan = Scan::default();
-                for c in n.descendants() {
-                    if c.has_tag_name("triangle") {
-                        scan.triangles += 1;
-                        let code = c
-                            .attributes()
-                            .find(|a| ["paint_color", "mmu_segmentation"].contains(&a.name()))
-                            .map(|a| a.value())
-                            .unwrap_or("");
-                        if let Some(states) = paint_states(code) {
-                            for s in states {
-                                *scan.counts.entry(s).or_default() += 1;
-                            }
-                        } else {
-                            scan.bad = true;
-                        }
-                    } else if c.has_tag_name("component") {
-                        if let Some(id) = c.attribute("objectid") {
-                            scan.components.push((
-                                id.into(),
-                                c.attributes()
-                                    .find(|a| a.name() == "path")
-                                    .map(|a| a.value().trim_start_matches('/').into()),
-                            ));
-                        }
-                    }
-                }
-                objects.insert(id.into(), scan);
-            }
-            scans.insert(name, objects);
-        }
+    if painted.is_empty() {
+        scans.clear();
+    } else {
+        scans.retain(|name, _| name == MODEL || painted.contains(name));
     }
     Ok((painted, scans))
 }
@@ -177,12 +129,13 @@ fn usage(m: &Members, s: &Settings) -> Result<HashMap<String, BTreeSet<usize>>> 
                     .context("could not match painted object")?;
                 if !ro.components.is_empty() && part.and_then(|p| p.attribute("id")).is_some() {
                     let pid = part.unwrap().attribute("id").unwrap();
-                    let (cid, path) = ro
+                    let component = ro
                         .components
                         .iter()
-                        .find(|(cid, _)| cid == pid)
+                        .find(|c| c.id == pid)
                         .context("could not match painted part")?;
-                    let fname = path.as_deref().unwrap_or(MODEL);
+                    let cid = &component.id;
+                    let fname = component.path.as_deref().unwrap_or(MODEL);
                     if painted.contains(fname) {
                         Some(
                             &scans

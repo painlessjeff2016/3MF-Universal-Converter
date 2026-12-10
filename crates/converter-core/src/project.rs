@@ -51,6 +51,14 @@ pub fn parse_settings(bytes: &[u8]) -> Result<Settings> {
     )?)
 }
 pub fn read_members(path: &Path) -> Result<Members> {
+    read_selected(path, |_| true)
+}
+pub(crate) fn read_conversion_members(path: &Path) -> Result<Members> {
+    read_selected(path, |n| {
+        n.to_lowercase().ends_with(".model") || [SETTINGS, MODEL_SETTINGS, LAYERS].contains(&n)
+    })
+}
+fn read_selected(path: &Path, select: impl Fn(&str) -> bool) -> Result<Members> {
     crate::archive::metadata(path)?;
     let mut archive = zip::ZipArchive::new(File::open(path)?)?;
     let mut entries = HashMap::new();
@@ -66,9 +74,20 @@ pub fn read_members(path: &Path) -> Result<Members> {
             "Unsafe archive member: {name}"
         );
         ensure!(!entries.contains_key(&name), "Duplicate archive members");
+        if !select(&name) {
+            continue;
+        }
+        let expected = f.size();
         let mut data = Vec::new();
+        data.try_reserve_exact(
+            usize::try_from(expected).context("Archive member exceeds addressable memory")?,
+        )?;
         f.read_to_end(&mut data)
             .with_context(|| format!("Reading {name}"))?;
+        ensure!(
+            data.len() as u64 == expected,
+            "Truncated archive member: {name}"
+        );
         entries.insert(name, data);
     }
     Ok(entries)
@@ -89,13 +108,19 @@ impl Profile {
             .to_lowercase();
         let settings = match ext.as_str() {
             "json" => parse_settings(&std::fs::read(path)?)?,
-            "3mf" => parse_settings(get(&read_members(path)?, SETTINGS)?)?,
+            "3mf" => {
+                crate::archive::metadata(path)?;
+                let mut archive = zip::ZipArchive::new(File::open(path)?)?;
+                let mut data = Vec::new();
+                archive.by_name(SETTINGS)?.read_to_end(&mut data)?;
+                parse_settings(&data)?
+            }
             _ => bail!("Reference must be a .3mf or .json file"),
         };
         ensure!(
             settings
                 .get("printer_model")
-                .is_some_and(|v| !first(v).is_null() && !string(first(v)).is_empty()),
+                .is_some_and(|v| crate::settings::truthy(first(v))),
             "Reference has no printer_model"
         );
         let area = crate::settings::array(&settings, "printable_area")?;
@@ -252,4 +277,21 @@ pub fn validate_layers(
         }
     }
     Ok(events)
+}
+
+/// Verify CRCs of all output entries without accumulating their uncompressed payloads.
+pub(crate) fn validate_archive(path: &Path, expected: &[(String, u64)]) -> Result<()> {
+    crate::archive::metadata(path)?;
+    let mut archive = zip::ZipArchive::new(File::open(path)?)?;
+    ensure!(
+        archive.len() == expected.len(),
+        "Output archive membership changed"
+    );
+    for (name, size) in expected {
+        let mut entry = archive.by_name(name)?;
+        ensure!(entry.size() == *size, "Output size mismatch: {name}");
+        let actual = std::io::copy(&mut entry, &mut std::io::sink())?;
+        ensure!(actual == *size, "Truncated output member: {name}");
+    }
+    Ok(())
 }

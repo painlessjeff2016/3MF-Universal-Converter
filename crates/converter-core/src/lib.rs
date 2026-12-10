@@ -3,6 +3,7 @@
 mod archive;
 pub mod filament;
 pub mod geometry;
+mod model;
 pub mod project;
 pub mod settings;
 use anyhow::{ensure, Context, Result};
@@ -88,7 +89,7 @@ pub fn convert(
     };
     let mapping = settings::palette_mapping(&source.settings, &target.settings)?;
     progress(10, "Validating source project");
-    let members = project::read_members(&source.source)?;
+    let members = project::read_conversion_members(&source.source)?;
     get(&members, MODEL)?;
     let config = get(&members, MODEL_SETTINGS)?;
     let plates = geometry::layout(config)?;
@@ -187,15 +188,7 @@ pub fn convert(
     }
     if ["post_process", "plugins", "slicing_pipeline_plugin"]
         .iter()
-        .any(|k| {
-            target.settings.get(*k).is_some_and(|v| match v {
-                serde_json::Value::Null => false,
-                serde_json::Value::String(s) => !s.is_empty(),
-                serde_json::Value::Array(a) => !a.is_empty(),
-                serde_json::Value::Bool(b) => *b,
-                _ => true,
-            })
-        })
+        .any(|k| target.settings.get(*k).is_some_and(settings::truthy))
     {
         report.warnings.push("Trusted reference integrations retained; verify local scripts and plugins before slicing.".into());
     }
@@ -221,6 +214,7 @@ pub fn convert(
         .sum::<u64>()
         .max(1);
     let mut processed = 0;
+    let mut expected_sizes = Vec::new();
     for i in 0..src.len() {
         let entry = src.by_index(i)?;
         let name = entry.name().to_owned();
@@ -241,36 +235,49 @@ pub fn convert(
         } else if options.force_monochrome && name.ends_with(".model") {
             geometry::remove_paint(get(&members, &name)?)?
         } else {
-            get(&members, &name)?.to_vec()
+            Vec::new()
         };
-        // Raw-copy unchanged compressed payloads; preserve timestamps and permission bits.
-        // Restore comments and external attributes from the original central directory
-        // after finishing, since zip 2.x does not expose them in FileOptions.
-        if data == get(&members, &name)? {
+        // Recompress only modified payloads or entries whose extra fields need
+        // carrying into the new local header. Opaque payloads otherwise stay raw.
+        let unchanged =
+            data.is_empty() || members.get(&name).is_some_and(|original| original == &data);
+        expected_sizes.push((
+            name.clone(),
+            if unchanged {
+                entry.size()
+            } else {
+                data.len() as u64
+            },
+        ));
+        // The ZIP library's raw-copy path leaves placeholder ZIP64 size fields.
+        // Re-encode large entries so finish_file fills in both size records.
+        if unchanged
+            && entry.size().max(entry.compressed_size()) < u32::MAX as u64
+            && entry.extra_data().is_none_or(|e| e.is_empty())
+        {
             dst.raw_copy_file(entry)?;
         } else {
-            let mut opts =
-                zip::write::SimpleFileOptions::default().compression_method(entry.compression());
-            if let Some(t) = entry.last_modified() {
-                opts = opts.last_modified_time(t);
+            let options = archive::options(&entry)?;
+            dst.start_file(name, options)?;
+            if unchanged {
+                let mut entry = entry;
+                std::io::copy(&mut entry, &mut dst)?;
+            } else {
+                dst.write_all(&data)?;
             }
-            if let Some(mode) = entry.unix_mode() {
-                opts = opts.unix_permissions(mode);
-            }
-            dst.start_file(name, opts)?;
-            dst.write_all(&data)?;
         }
     }
     dst.finish()?.sync_all()?;
     archive::restore(temporary.path(), &archive::metadata(&source.source)?)?;
     progress(92, "Validating output archive");
-    let validated = project::read_members(temporary.path())?;
-    let settings = project::parse_settings(get(&validated, SETTINGS)?)?;
+    project::validate_archive(temporary.path(), &expected_sizes)?;
+    let validated = Profile::load(temporary.path())?;
+    let settings = validated.settings;
     ensure!(
         settings["printer_model"] == target.settings["printer_model"],
         "Target printer mismatch"
     );
-    project::xml(get(&validated, MODEL)?)?;
+    // Modified XML was validated before writing; every stored byte has now passed CRC validation.
     // Hard-link publication fails if a concurrent process created the destination.
     std::fs::hard_link(temporary.path(), &output)?;
     progress(100, "Conversion complete");

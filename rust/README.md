@@ -52,32 +52,74 @@ and native binary independently. They compare complete settings, report
 membership (ordering is not contractual), semantic XML including numeric
 transforms, unchanged binary payloads, timestamps, permissions, entry comments,
 and archive comments. Tests also verify that inputs stay unchanged and errors
-publish no output. The native suite exercises component cycles and concurrent
-output creation. CI runs on Linux and Windows and builds a release CLI, without
-publishing a release or changing the Python packaging workflow.
+publish no output. The native suite exercises component cycles, malformed XML and concurrent
+output creation. CI runs on Linux and Windows, builds a release CLI, and tests
+generated ZIP64 projects with over 65,535 entries and a member larger than
+4 GiB. The large payload is compressed zero data and occupies only a few MiB
+on disk. No release is published and the Python packaging workflow is unchanged.
 
 `policy_keys.json` is a sorted snapshot of Python's option sets; the parity
 suite checks it against the live baseline so drift fails visibly.
 
-## Remaining parity and validation work
+## Real projects and large archives
 
-- Real user projects and physical prints have not been validated by this port.
-  The existing `HUEFORGE_SAMPLE` test is optional and needs a local real sample.
-  Synthetic parity is not a claim of complete slicer/firmware compatibility.
-- Stored and deflated ZIP entries are supported. Other compression/encryption
-  methods fail rather than silently replacing the original project.
-- Standard ZIP comments, timestamps and external attributes are preserved.
-  Arbitrary extra fields (for example extended filesystem timestamps), archive
-  signatures and nonstandard end records are not fully preserved. ZIP64 uses
-  the ZIP crate's size/offset records; large real ZIP64 projects need validation.
-- Projects and XML trees are currently read into memory; large mesh performance
-  and memory use need benchmarking before making any speed claims. Component
-  cycles and nesting beyond 128 active components fail explicitly. Invalid or
-  non-finite geometry can fail more strictly than the Python reference. ZIP
-  absolute-name rejection is platform-independent, including Windows rooted
-  paths that the Python baseline's `Path.is_absolute` does not classify as absolute.
-- GUI (`egui`/`eframe`), desktop integration, installers and release packaging
-  are deferred until the remaining parity and real-project checks are resolved.
+Compare any local project against the Python oracle, without copying private
+project contents into source control:
+
+```sh
+python3 rust/check_project.py 'project.3mf' --reference 'trusted reference.3mf'
+```
+
+The checker runs the engines separately, compares all settings and reports,
+checks payloads with streaming SHA-256 reads, compares changed XML semantically,
+and verifies that inputs remain unchanged. It uses temporary outputs that are
+removed afterward. Set `CONVERTER_SAMPLE` and optionally `CONVERTER_REFERENCE`
+to include a private project in the unittest suite. `RUST_CONVERTER` can select
+a release binary for these tests. With no real sample, only that test is skipped.
+
+To run the generated large-archive checks locally after the release build:
+
+```sh
+CONVERTER_LARGE_TESTS=1 python3 -m unittest discover -s rust/tests -p test_large_archive.py -v
+```
+
+The engine checks both CRCs and expected uncompressed sizes before publishing
+output. Entries requiring ZIP64 are re-encoded to avoid a ZIP-library raw-copy
+placeholder-size bug. Source ZIP64 size/offset extra fields are regenerated;
+opaque extra fields, extended timestamps, NTFS metadata, comments and attributes
+are retained. Input data-descriptor flags and compression streams need not be
+byte-identical to Python's output.
+
+## Compatibility boundaries
+
+- The supported universal conversion path is tested against Python `38da32f`,
+  including every classified process key across JSON scalar/vector shapes,
+  numeric assignments, palette variants, painted meshes, nested transforms,
+  multiple plates, declarative layer changes and explicit monochrome output.
+- Stored, Deflate, BZIP2 and LZMA input archives are supported. Unchanged LZMA
+  payloads can remain raw; rewritten LZMA members use Deflate because the ZIP
+  writer does not encode LZMA. Decompressed content and project semantics match.
+  Encryption is not supported; no password workflow exists in the Python CLI.
+- Model XML is scanned as events, retaining vertices and component indices rather
+  than full triangle trees. Only conversion-relevant members are loaded; opaque
+  payloads and final CRC checks stream through the archive. Mesh XML bytes and
+  vertex indices still require memory proportional to the model's size; there
+  is no claim of constant-memory geometry conversion.
+- Malformed XML, non-finite coordinates, cyclic components and nesting beyond
+  128 active components fail explicitly. ZIP path validation is consistent on
+  Linux and Windows and rejects drive-prefixed or rooted names. XML edits use
+  parsed attribute spans, so comments, extension attributes and lookalike text
+  remain intact. These are deliberate stricter behaviors than baseline quirks.
+- Archive prefixes, obsolete digital signatures and trailing data are omitted
+  when rewriting, as with Python's ZIP rewrite. They cannot authenticate a
+  changed archive. Ordinary ZIP64 archives remain independently readable.
+- Real-file validation includes a private four-colour P1S HueForge project
+  converted against the bundled AD5X reference. Its 18 retained members,
+  settings and audit report match the Python result. Physical prints and every
+  slicer/firmware combination have not been validated. More private painted and
+  multi-plate samples can be checked with the same local checker.
+- GUI (`egui`/`eframe`), desktop integration, installers, legacy Prusa conversion
+  and release packaging remain outside this engine milestone.
 
 Inspect and reslice converted projects in OrcaSlicer before printing. Automatic
 switching and bed-fit warnings have the same conservative intent as Python;
