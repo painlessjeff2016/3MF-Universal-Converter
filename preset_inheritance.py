@@ -5,7 +5,7 @@ from copy import deepcopy
 from settings_policy import classify, SLOT_ASSIGNMENTS
 
 
-def rebuild_inheritance(settings, target, report):
+def rebuild_inheritance(settings, target, report, mapping=None):
     """Rebuild preset inheritance for a single-material reference and any palette."""
 
     result = deepcopy(settings)
@@ -15,17 +15,22 @@ def rebuild_inheritance(settings, target, report):
 
     original = target.get("different_settings_to_system", [])
 
-    if not isinstance(original, list) or len(original) != 3:
+    ref_count = len(target.get("filament_settings_id", [])) or 1
+    count = len(result.get("filament_colour", [])) or 1
+    mapping = [0] * count if mapping is None else mapping
+    if len(mapping) != count or any(not 0 <= i < ref_count for i in mapping):
+        raise ValueError("Invalid reference filament mapping")
+    if not isinstance(original, list) or len(original) != ref_count + 2:
         raise ValueError(
-            "Expected single-material target override structure"
+            "Invalid target override structure"
         )
 
     if not all(isinstance(v, str) for v in original):
         raise ValueError("Invalid target override structure")
 
     process_overrides = set(original[0].split(";")) - {""}
-    filament_overrides = set(original[1].split(";")) - {""}
-    machine_overrides = set(original[2].split(";")) - {""}
+    filament_overrides = set()
+    machine_overrides = set(original[-1].split(";")) - {""}
 
     # Protect author settings against process preset resolution.
     process_overrides.update(
@@ -73,7 +78,7 @@ def rebuild_inheritance(settings, target, report):
     count = len(result.get("filament_colour", [])) or 1
     result["different_settings_to_system"] = (
         [";".join(sorted(process_overrides))]
-        + [";".join(sorted(filament_overrides))] * count
+        + [";".join(sorted(filament_overrides | (set(original[i+1].split(";")) - {""}))) for i in mapping]
         + [";".join(sorted(machine_overrides))]
     )
 
@@ -89,14 +94,14 @@ def rebuild_inheritance(settings, target, report):
     ):
         if key in target:
             value = deepcopy(target[key])
-            if key == "filament_settings_id" and count > 1:
-                if not isinstance(value, list) or len(value) != 1:
-                    raise ValueError("Expected one reference filament preset")
-                value *= count
-            elif key == "inherits_group" and count > 1:
-                if not isinstance(value, list) or len(value) != 3:
+            if key == "filament_settings_id":
+                if not isinstance(value, list) or len(value) != ref_count:
+                    raise ValueError("Invalid reference filament presets")
+                value = [value[i] for i in mapping]
+            elif key == "inherits_group":
+                if not isinstance(value, list) or len(value) != ref_count + 2:
                     raise ValueError("Invalid reference inheritance structure")
-                value = [value[0]] + [value[1]] * count + [value[-1]]
+                value = [value[0]] + [value[i+1] for i in mapping] + [value[-1]]
             result[key] = value
         else:
             result.pop(key, None)
