@@ -244,10 +244,13 @@ def expand_palette(settings, source, target, report):
             # Use the trusted reference's purge defaults, not foreign machine tuning.
             base = target.get(key, [])
             if key.endswith("matrix"):
-                result[key] = ["0"] * size
+                result[key] = ["0" if i == j else "140" for i in range(count) for j in range(count)]
             else:
                 pair = base[:2] if isinstance(base, list) and len(base) >= 2 else ["0", "0"]
                 result[key] = deepcopy(pair) * count
+
+    if count > 1:
+        report["warnings"].append("Filament purge calibration is not validated; configure purge volumes if using automatic changes.")
 
     for key in SLOT_ASSIGNMENTS:
         if key not in source or key not in target:
