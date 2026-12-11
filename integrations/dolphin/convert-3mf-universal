@@ -4,6 +4,20 @@ export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
 config="${XDG_CONFIG_HOME:-$HOME/.config}/3mf-universal-converter/dolphin"
 fail() { kdialog --title "3MF Universal Converter" --error "$1"; }
 command -v kdialog >/dev/null || exit 1
+if [[ "${1:-}" == --preferences ]]; then
+    flag="$config/trash-original"
+    keep=on
+    trash=off
+    if [[ -f "$flag" ]]; then keep=off; trash=on; fi
+    choice="$(kdialog --title "3MF Conversion Preferences" --radiolist "After successful conversion:" keep "Keep original" "$keep" trash "Move original to Trash" "$trash")" || exit 0
+    mkdir -p -- "$config" || exit 1
+    case "$choice" in
+        keep) rm -f -- "$flag" || exit 1 ;;
+        trash) touch -- "$flag" || exit 1 ;;
+        *) exit 1 ;;
+    esac
+    exit 0
+fi
 for dep in 3mf-convert unzip gio notify-send; do
     command -v "$dep" >/dev/null || { fail "Missing dependency: $dep"; exit 1; }
 done

@@ -160,6 +160,8 @@ bash integrations/dolphin/install.sh --reference "$HOME/my-printer.3mf"
 
 Add `--trash-original` to opt into moving originals to the desktop Trash
 after a successful conversion and archive check. Otherwise originals stay.
+Use Dolphin's **3MF Conversion Preferences** action to choose whether to keep originals or move them to Trash after successful conversion. The current choice is preselected; cancelling leaves it unchanged. The default is to keep originals.
+
 The reference may also be chosen from Dolphin's **Choose 3MF Printer Reference**
 action. Restart Dolphin if necessary and enable the service in its settings
 if disabled. The menu uses the registered 3MF MIME types; check your file

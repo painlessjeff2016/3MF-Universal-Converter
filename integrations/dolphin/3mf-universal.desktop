@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Service
 MimeType=model/3mf;application/vnd.ms-3mfdocument;
-Actions=convertUniversal;configureUniversal;
+Actions=convertUniversal;configureUniversal;preferencesUniversal;
 X-KDE-Priority=TopLevel
 
 [Desktop Action convertUniversal]
@@ -13,3 +13,8 @@ Exec=convert-3mf-universal %F
 Name=Choose 3MF Printer Reference
 Icon=configure
 Exec=convert-3mf-universal --configure
+
+[Desktop Action preferencesUniversal]
+Name=3MF Conversion Preferences
+Icon=preferences-system
+Exec=convert-3mf-universal --preferences
