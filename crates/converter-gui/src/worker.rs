@@ -3,7 +3,11 @@ use crate::{
     inspect::{self, Inspection, Reference},
     state::{self, Job},
 };
-use converter_core::{convert, settings::Report, Options};
+use converter_core::{
+    convert_with_materials,
+    settings::{MaterialMap, Report},
+    Options,
+};
 use eframe::egui;
 use std::{
     collections::BTreeSet,
@@ -142,6 +146,26 @@ pub fn batch(
     monochrome: bool,
     reports: bool,
 ) {
+    batch_with_materials(
+        tx,
+        ctx,
+        jobs,
+        reference,
+        monochrome,
+        reports,
+        MaterialMap::new(),
+    );
+}
+
+pub fn batch_with_materials(
+    tx: Sender<Event>,
+    ctx: egui::Context,
+    jobs: Vec<Job>,
+    reference: PathBuf,
+    monochrome: bool,
+    reports: bool,
+    materials: MaterialMap,
+) {
     std::thread::spawn(move || {
         let start = Instant::now();
         let mut ok = 0;
@@ -153,13 +177,14 @@ pub fn batch(
             let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 let mut previous = 255;
                 let mut last = Instant::now();
-                convert(
+                convert_with_materials(
                     &job.source,
                     &reference,
                     &job.output,
                     Options {
                         force_monochrome: monochrome,
                     },
+                    &materials,
                     |percent, message| {
                         if percent != previous || last.elapsed() > Duration::from_millis(100) {
                             send(

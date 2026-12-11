@@ -261,6 +261,21 @@ class Parity(unittest.TestCase):
         with zipfile.ZipFile(self.path/'bom.3mf') as a, zipfile.ZipFile(self.path/'ref3mf.3mf') as b:
             self.assertEqual(json.loads(a.read('Metadata/project_settings.config')), json.loads(b.read('Metadata/project_settings.config')))
 
+    def test_explicit_material_substitution(self):
+        self.source_settings['filament_type'] = ['PLA-CF'] * len(self.source_settings['filament_colour'])
+        source, reference = self.write_inputs()
+        output = self.path/'mapped.3mf'
+        denied = self.native(source, reference, output)
+        self.assertNotEqual(denied.returncode, 0)
+        self.assertFalse(output.exists())
+        result = self.native(source, reference, output, '--map-material', 'PLA-CF=PLA')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        with zipfile.ZipFile(output) as z:
+            settings = json.loads(z.read('Metadata/project_settings.config'))
+            self.assertEqual(settings['filament_colour'], self.source_settings['filament_colour'])
+            self.assertEqual(settings['filament_type'], ['PLA'] * len(self.source_settings['filament_colour']))
+        self.assertTrue(any('PLA-CF -> PLA' in w for w in json.loads(result.stdout)['warnings']))
+
     def test_cli_default_output_and_error(self):
         source, reference = self.write_inputs()
         result = subprocess.run([str(BINARY), str(source), '--reference', str(reference)], capture_output=True, text=True, timeout=30)

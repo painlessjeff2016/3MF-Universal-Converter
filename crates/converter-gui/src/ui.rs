@@ -30,6 +30,7 @@ pub struct App {
     pub files: Vec<Entry>,
     pub reference: Option<Reference>,
     pub monochrome: bool,
+    pub material_map: String,
     pub busy: bool,
     pub scanning: bool,
     pub progress: f32,
@@ -69,6 +70,7 @@ impl App {
             files: vec![],
             reference: None,
             monochrome: false,
+            material_map: String::new(),
             busy: false,
             scanning: false,
             progress: 0.,
@@ -318,6 +320,20 @@ impl App {
         let Some(reference) = &self.reference else {
             return;
         };
+        let materials = match converter_core::settings::parse_material_map(&self.material_map) {
+            Ok(materials) => materials,
+            Err(e) => {
+                self.notice(format!("{e:#}"), Tone::Error);
+                return;
+            }
+        };
+        if self.monochrome && !materials.is_empty() {
+            self.notice(
+                "Clear material mappings before monochrome conversion",
+                Tone::Error,
+            );
+            return;
+        }
         match state::plan(&self.files, &self.config, reference) {
             Ok(jobs) => {
                 let path = reference.path.clone();
@@ -331,13 +347,14 @@ impl App {
                     format!("Converting {} project(s)…", jobs.len()),
                     Tone::Normal,
                 );
-                worker::batch(
+                worker::batch_with_materials(
                     self.tx.clone(),
                     ctx.clone(),
                     jobs,
                     path,
                     self.monochrome,
                     self.config.report,
+                    materials,
                 );
             }
             Err(e) => self.notice(format!("{e:#}"), Tone::Error),
@@ -1248,6 +1265,8 @@ impl App {
             if changed{self.refresh_outputs();}
             ui.add_space(4.);
             ui.checkbox(&mut self.config.report,"Write a .report.txt");
+            ui.label("Material substitutions (optional)");
+            ui.text_edit_singleline(&mut self.material_map).on_hover_text("Explicit FROM=TO mappings, comma separated, e.g. PLA-CF=PLA. Uses target reference calibration.");
             ui.checkbox(&mut self.monochrome,"Force monochrome (discard colours)")
                 .on_hover_text("Requires a one-filament reference and confirmation before conversion. Layer-change projects are rejected.");
             ui.add_space(4.);

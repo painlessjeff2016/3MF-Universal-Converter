@@ -32,6 +32,25 @@ pub fn convert(
     reference: &Path,
     output: &Path,
     options: Options,
+    progress: impl FnMut(u8, &str),
+) -> Result<Report> {
+    convert_with_materials(
+        source,
+        reference,
+        output,
+        options,
+        &settings::MaterialMap::new(),
+        progress,
+    )
+}
+
+/// Convert with explicit material substitutions using target calibration only.
+pub fn convert_with_materials(
+    source: &Path,
+    reference: &Path,
+    output: &Path,
+    options: Options,
+    materials: &settings::MaterialMap,
     mut progress: impl FnMut(u8, &str),
 ) -> Result<Report> {
     ensure!(
@@ -87,7 +106,12 @@ pub fn convert(
     } else {
         Some(false)
     };
-    let mapping = settings::palette_mapping(&source.settings, &target.settings)?;
+    ensure!(
+        !options.force_monochrome || materials.is_empty(),
+        "Material substitution cannot be combined with monochrome conversion"
+    );
+    let mapping =
+        settings::palette_mapping_with_materials(&source.settings, &target.settings, materials)?;
     progress(10, "Validating source project");
     let members = project::read_conversion_members(&source.source)?;
     get(&members, MODEL)?;
@@ -144,6 +168,17 @@ pub fn convert(
     progress(20, "Merging process settings");
     let (mut result, mut report) = settings::merge(&source.settings, &target.settings);
     report.warnings.extend(warnings);
+    for material in settings::array(&source.settings, "filament_type")? {
+        let from = settings::string(material);
+        if let Some(to) = materials.get(&from) {
+            let warning = format!(
+                "Explicit material substitution: {from} -> {to}; review print settings."
+            );
+            if !report.warnings.contains(&warning) {
+                report.warnings.push(warning);
+            }
+        }
+    }
     if options.force_monochrome {
         settings::monochrome(&mut result, &target.settings);
         report.warnings.push(
