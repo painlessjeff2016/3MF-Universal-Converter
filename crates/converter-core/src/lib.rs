@@ -53,7 +53,9 @@ pub fn convert_with_materials(
     materials: &settings::MaterialMap,
     progress: impl FnMut(u8, &str),
 ) -> Result<Report> {
-    convert_with_material_policy(source, reference, output, options, materials, false, progress)
+    convert_with_material_policy(
+        source, reference, output, options, materials, false, progress,
+    )
 }
 
 /// Convert using explicit mappings, optionally requiring strict material matching.
@@ -199,9 +201,8 @@ pub fn convert_with_material_policy(
                 } else {
                     "Automatic"
                 };
-                let warning = format!(
-                    "{mode} material substitution: {from} -> {to}; review print settings."
-                );
+                let warning =
+                    format!("{mode} material substitution: {from} -> {to}; review print settings.");
                 if !report.warnings.contains(&warning) {
                     report.warnings.push(warning);
                 }

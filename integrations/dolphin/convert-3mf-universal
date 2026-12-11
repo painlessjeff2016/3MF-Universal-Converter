@@ -104,19 +104,9 @@ for src in "$@"; do
             if gio trash -- "$src" >> "$log" 2>&1; then message="Original moved to Trash."; else message="Could not trash original; it was preserved."; fi
         fi
         substitutions="$(grep "^WARNING: .*material substitution:" "$log" || :)"
-        if [[ -n "$substitutions" ]]; then message="$message"
-        notify-send "3MF conversion complete" "$(basename "$output"): $message"
-    else
-        status=1
-        close_dialog
-        fail "Conversion failed. Original preserved. Log: $log"
-    fi
-    close_dialog
-    rm -rf -- "$work"
-    work=""
-done
-exit "$status"
-\n'"$substitutions"; fi
+        if [[ -n "$substitutions" ]]; then
+            message="$(printf '%s\n%s' "$message" "$substitutions")"
+        fi
         progress 100 "Conversion successful!"
         notify-send "3MF conversion complete" "$(basename "$output"): $message"
     else
