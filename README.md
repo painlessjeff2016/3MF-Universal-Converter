@@ -218,3 +218,17 @@ sudo dnf install ./dist/3mf-universal-converter-*.rpm
 The RPM includes the same GUI, CLI, icon and KDE menus as the DEB. CI builds
 on Fedora 43 x86_64 and Debian 12 amd64. Compatibility with older Fedora releases
 is not guaranteed. Remove with `sudo dnf remove 3mf-universal-converter`.
+
+### Troubleshooting an old desktop launcher
+
+If the installed GUI starts from `/usr/bin/3mf-universal-converter` but not
+from the KDE menu, an older per-user desktop entry may override the package's
+launcher. Inspect it first; if obsolete, back it up and rebuild the KDE cache:
+
+```sh
+mv ~/.local/share/applications/3mf-universal-converter.desktop ~/.local/share/applications/3mf-universal-converter.desktop.bak
+kbuildsycoca5 --noincremental # Plasma 5; use kbuildsycoca6 on Plasma 6
+```
+
+Re-pin any obsolete taskbar shortcut if necessary. The package does not modify
+or remove user-owned launchers.
