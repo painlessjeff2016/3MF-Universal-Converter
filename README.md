@@ -232,3 +232,12 @@ kbuildsycoca5 --noincremental # Plasma 5; use kbuildsycoca6 on Plasma 6
 
 Re-pin any obsolete taskbar shortcut if necessary. The package does not modify
 or remove user-owned launchers.
+
+### Optional GNOME Files (Nautilus 43+) integration
+
+The native DEB and RPM include a Nautilus menu provider. Install its optional runtime dependencies:
+
+- Debian/Ubuntu: `sudo apt install python3-nautilus zenity python3 libglib2.0-bin`
+- Fedora: `sudo dnf install nautilus-python zenity python3 glib2`
+
+Restart Files (`nautilus -q`, then reopen it). Select one or more local 3MF files and right-click for **3MF Universal Converter**. Choose a trusted reference, convert, or enable optional trashing of originals in Conversion preferences. By default originals remain untouched. Existing output is never overwritten. Symlink sources are skipped. This integration uses the system-installed native Rust CLI; Python only provides the menu and dialog bridge. Nautilus runtime testing is still needed.
