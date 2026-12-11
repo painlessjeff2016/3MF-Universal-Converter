@@ -103,7 +103,7 @@ cargo run --release -p converter-cli -- 'source.3mf' --reference 'trusted refere
 See [native GUI features and validation](rust/GUI_PARITY.md) and
 [engine compatibility and parity checks](rust/README.md). Linux and Windows CI
 provide portable native packages separately from the Python fallback packages.
-See [release preparation](RELEASING.md) for checksums and the draft-only workflow.
+See [release preparation](RELEASING.md) for checksums and the official release workflow.
 The Rust GUI has been
 tested interactively on Debian/KDE, and Rust-converted projects have been
 confirmed to open and slice in OrcaSlicer. Physical printing remains unvalidated.

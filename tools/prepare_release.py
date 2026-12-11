@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Assemble a draft release from successful main CI artifacts; never publish."""
+"""Publish an official release from verified successful main CI artifacts."""
 import argparse
 import json
 import os
@@ -25,6 +25,26 @@ def successful_run(repo, workflow, commit):
     if not runs or runs[0]["status"] != "completed" or runs[0]["conclusion"] != "success":
         raise ValueError(f"Latest {workflow} run for {commit} must have succeeded on main")
     return str(runs[0]["id"])
+
+
+def publish(repo, tag, commit, notes, assets, existing):
+    # Stage assets privately to avoid exposing an interrupted upload.
+    if existing:
+        gh("release", "upload", tag, "--repo", repo, "--clobber", *assets)
+    else:
+        gh("release", "create", tag, "--repo", repo, "--draft", "--target", commit,
+           "--title", f"{tag} — Rust desktop for Linux and Windows",
+           "--notes-file", str(notes), *assets)
+    staged = json.loads(gh("release", "view", tag, "--repo", repo,
+                           "--json", "isDraft,targetCommitish,assets"))
+    if not staged["isDraft"] or staged["targetCommitish"] != commit:
+        raise ValueError("Release staging target changed")
+    if sorted(a["name"] for a in staged["assets"]) != sorted(Path(a).name for a in assets):
+        raise ValueError("Staged release assets do not match the verified package set")
+    if json.loads(gh("api", f"repos/{repo}/commits/main"))["sha"] != commit:
+        raise ValueError("Main advanced during release preparation")
+    gh("release", "edit", tag, "--repo", repo, "--draft=false", "--prerelease=false", "--latest")
+    print(gh("release", "view", tag, "--repo", repo, "--json", "url", "--jq", ".url").strip())
 
 
 def prepare(repo, commit):
@@ -78,13 +98,7 @@ def prepare(repo, commit):
             with (output / "SHA256SUMS").open("a", encoding="utf-8") as sums:
                 sums.write(line + "\n")
         assets = [str(p) for p in sorted(output.iterdir())]
-        if existing:
-            gh("release", "upload", tag, "--repo", repo, "--clobber", *assets)
-            print(existing["url"])
-        else:
-            print(gh("release", "create", tag, "--repo", repo, "--draft", "--target", commit,
-                     "--title", f"{tag} — Rust desktop for Linux and Windows",
-                     "--notes-file", str(notes), *assets).strip())
+        publish(repo, tag, commit, notes, assets, existing)
 
 
 if __name__ == "__main__":
