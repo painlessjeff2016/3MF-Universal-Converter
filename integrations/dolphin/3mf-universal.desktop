@@ -2,7 +2,7 @@
 Type=Service
 MimeType=model/3mf;application/vnd.ms-3mfdocument;
 Actions=convertUniversal;configureUniversal;preferencesUniversal;
-X-KDE-Priority=TopLevel
+X-KDE-Submenu=3MF Universal Converter
 
 [Desktop Action convertUniversal]
 Name=Convert 3MF to My Printer
