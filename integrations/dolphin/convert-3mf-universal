@@ -16,6 +16,12 @@ if [[ "${1:-}" == --preferences ]]; then
         trash) touch -- "$flag" || exit 1 ;;
         *) exit 1 ;;
     esac
+    if kdialog --title "3MF Material Preferences" --yesno "Require matching materials?\nYes: reject missing calibrations.\nNo: use the first reference filament and warn."; then
+        touch "$config/strict-materials" || exit 1
+    else
+        result=$?
+        if [[ "$result" == 1 ]]; then rm -f "$config/strict-materials" || exit 1; fi
+    fi
     exit 0
 fi
 for dep in 3mf-convert unzip gio notify-send; do
@@ -62,6 +68,8 @@ progress() {
     fi
 }
 status=0
+material_args=()
+[[ ! -f "$config/strict-materials" ]] || material_args+=(--strict-materials)
 for src in "$@"; do
     [[ -f "$src" && "${src,,}" == *.3mf ]] || continue
     [[ ! "$src" -ef "$reference" && "${src,,}" != *_universal.3mf && "${src,,}" != *_"${suffix,,}".3mf ]] || continue
@@ -76,7 +84,7 @@ for src in "$@"; do
     log="$(mktemp "$cache/conversion-XXXXXXXX.log")" || exit 1
     read -r -a dialog <<< "$(kdialog --title "3MF Universal Converter" --progressbar "Preparing conversion..." 100)"
     progress 0 "Converting $(basename "$src")"
-    3mf-convert "$src" --reference "$reference" --output "$temp" --progress 2>&1 |
+    3mf-convert "$src" --reference "$reference" --output "$temp" --progress "${material_args[@]}" 2>&1 |
         while IFS= read -r line; do
             printf '%s\n' "$line"
             if [[ "$line" =~ ^3MF_PROGRESS\|([0-9]{1,3})\|(.*)$ ]]; then
@@ -94,6 +102,10 @@ for src in "$@"; do
         message="Original preserved."
         if [[ -f "$config/trash-original" ]]; then
             if gio trash -- "$src" >> "$log" 2>&1; then message="Original moved to Trash."; else message="Could not trash original; it was preserved."; fi
+        fi
+        substitutions="$(grep "^WARNING: .*material substitution:" "$log" || :)"
+        if [[ -n "$substitutions" ]]; then
+            message="$(printf '%s\n%s' "$message" "$substitutions")"
         fi
         progress 100 "Conversion successful!"
         notify-send "3MF conversion complete" "$(basename "$output"): $message"

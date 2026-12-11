@@ -3,7 +3,11 @@ use crate::{
     inspect::{self, Inspection, Reference},
     state::{self, Job},
 };
-use converter_core::{convert, settings::Report, Options};
+use converter_core::{
+    convert_with_material_policy,
+    settings::{MaterialMap, Report},
+    Options,
+};
 use eframe::egui;
 use std::{
     collections::BTreeSet,
@@ -142,6 +146,29 @@ pub fn batch(
     monochrome: bool,
     reports: bool,
 ) {
+    batch_with_materials(
+        tx,
+        ctx,
+        jobs,
+        reference,
+        monochrome,
+        reports,
+        MaterialMap::new(),
+        false,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn batch_with_materials(
+    tx: Sender<Event>,
+    ctx: egui::Context,
+    jobs: Vec<Job>,
+    reference: PathBuf,
+    monochrome: bool,
+    reports: bool,
+    materials: MaterialMap,
+    strict: bool,
+) {
     std::thread::spawn(move || {
         let start = Instant::now();
         let mut ok = 0;
@@ -153,13 +180,15 @@ pub fn batch(
             let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 let mut previous = 255;
                 let mut last = Instant::now();
-                convert(
+                convert_with_material_policy(
                     &job.source,
                     &reference,
                     &job.output,
                     Options {
                         force_monochrome: monochrome,
                     },
+                    &materials,
+                    strict,
                     |percent, message| {
                         if percent != previous || last.elapsed() > Duration::from_millis(100) {
                             send(

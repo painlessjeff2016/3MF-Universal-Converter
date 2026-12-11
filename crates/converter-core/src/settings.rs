@@ -220,7 +220,38 @@ pub fn merge(source: &Settings, target: &Settings) -> (Settings, Report) {
     }
     (result, report)
 }
+pub type MaterialMap = std::collections::BTreeMap<String, String>;
+
+/// Parse explicit, case-sensitive FROM=TO pairs; no implicit substitutions.
+pub fn parse_material_map(input: &str) -> Result<MaterialMap> {
+    let mut map = MaterialMap::new();
+    for pair in input.split(',').filter(|p| !p.trim().is_empty()) {
+        let (from, to) = pair
+            .split_once('=')
+            .ok_or_else(|| anyhow::anyhow!("Expected material mapping FROM=TO"))?;
+        let (from, to) = (from.trim(), to.trim());
+        ensure!(
+            !from.is_empty() && !to.is_empty() && !to.contains('='),
+            "Invalid material mapping"
+        );
+        ensure!(
+            map.insert(from.into(), to.into()).is_none(),
+            "Duplicate material mapping for {from}"
+        );
+    }
+    Ok(map)
+}
+
 pub fn palette_mapping(s: &Settings, t: &Settings) -> Result<Vec<usize>> {
+    palette_mapping_with_materials(s, t, &MaterialMap::new(), true)
+}
+
+pub fn palette_mapping_with_materials(
+    s: &Settings,
+    t: &Settings,
+    materials: &MaterialMap,
+    strict: bool,
+) -> Result<Vec<usize>> {
     let colours = array(s, "filament_colour")?;
     let refs = array(t, "filament_colour")?;
     let types = array(s, "filament_type")?;
@@ -232,6 +263,12 @@ pub fn palette_mapping(s: &Settings, t: &Settings) -> Result<Vec<usize>> {
             && rt.len() == refs.len(),
         "Invalid source or reference filament palette"
     );
+    for to in materials.values() {
+        ensure!(
+            rt.iter().any(|v| string(v) == *to),
+            "No reference calibration for replacement material {to}"
+        );
+    }
     colours
         .iter()
         .zip(types)
@@ -239,9 +276,18 @@ pub fn palette_mapping(s: &Settings, t: &Settings) -> Result<Vec<usize>> {
             let candidates: Vec<_> = rt
                 .iter()
                 .enumerate()
-                .filter(|(_, v)| python_equal(v, m))
+                .filter(|(_, v)| {
+                    if let Some(to) = materials.get(&string(m)) {
+                        string(v) == *to
+                    } else {
+                        python_equal(v, m)
+                    }
+                })
                 .map(|(i, _)| i)
                 .collect();
+            if candidates.is_empty() && !strict {
+                return Ok(0);
+            }
             let fallback = *candidates.first().ok_or_else(|| {
                 anyhow::anyhow!("No reference calibration for material {}", string(m))
             })?;
