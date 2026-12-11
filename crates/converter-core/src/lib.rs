@@ -51,6 +51,19 @@ pub fn convert_with_materials(
     output: &Path,
     options: Options,
     materials: &settings::MaterialMap,
+    progress: impl FnMut(u8, &str),
+) -> Result<Report> {
+    convert_with_material_policy(source, reference, output, options, materials, false, progress)
+}
+
+/// Convert using explicit mappings, optionally requiring strict material matching.
+pub fn convert_with_material_policy(
+    source: &Path,
+    reference: &Path,
+    output: &Path,
+    options: Options,
+    materials: &settings::MaterialMap,
+    strict: bool,
     mut progress: impl FnMut(u8, &str),
 ) -> Result<Report> {
     ensure!(
@@ -110,8 +123,12 @@ pub fn convert_with_materials(
         !options.force_monochrome || materials.is_empty(),
         "Material substitution cannot be combined with monochrome conversion"
     );
-    let mapping =
-        settings::palette_mapping_with_materials(&source.settings, &target.settings, materials)?;
+    let mapping = settings::palette_mapping_with_materials(
+        &source.settings,
+        &target.settings,
+        materials,
+        strict,
+    )?;
     progress(10, "Validating source project");
     let members = project::read_conversion_members(&source.source)?;
     get(&members, MODEL)?;
@@ -168,14 +185,26 @@ pub fn convert_with_materials(
     progress(20, "Merging process settings");
     let (mut result, mut report) = settings::merge(&source.settings, &target.settings);
     report.warnings.extend(warnings);
-    for material in settings::array(&source.settings, "filament_type")? {
-        let from = settings::string(material);
-        if let Some(to) = materials.get(&from) {
-            let warning = format!(
-                "Explicit material substitution: {from} -> {to}; review print settings."
-            );
-            if !report.warnings.contains(&warning) {
-                report.warnings.push(warning);
+    if !options.force_monochrome {
+        let target_types = settings::array(&target.settings, "filament_type")?;
+        for (material, &slot) in settings::array(&source.settings, "filament_type")?
+            .iter()
+            .zip(&mapping)
+        {
+            let from = settings::string(material);
+            let to = settings::string(&target_types[slot]);
+            if from != to {
+                let mode = if materials.contains_key(&from) {
+                    "Explicit"
+                } else {
+                    "Automatic"
+                };
+                let warning = format!(
+                    "{mode} material substitution: {from} -> {to}; review print settings."
+                );
+                if !report.warnings.contains(&warning) {
+                    report.warnings.push(warning);
+                }
             }
         }
     }

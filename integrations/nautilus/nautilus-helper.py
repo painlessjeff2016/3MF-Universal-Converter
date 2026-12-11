@@ -57,6 +57,18 @@ def preferences():
         else:
             flag.unlink(missing_ok=True)
 
+def material_preferences():
+    flag = CONFIG / "strict-materials"
+    result = dialog("--list", "--radiolist", "--column=Select", "--column=Material handling",
+                    "FALSE" if flag.exists() else "TRUE", "Automatic fallback",
+                    "TRUE" if flag.exists() else "FALSE", "Strict matching")
+    if result.returncode == 0:
+        CONFIG.mkdir(parents=True, exist_ok=True)
+        if result.stdout.strip() == "Strict matching":
+            flag.touch()
+        else:
+            flag.unlink(missing_ok=True)
+
 def validate(path):
     with zipfile.ZipFile(path) as archive:
         if archive.testzip() is not None:
@@ -84,10 +96,14 @@ def convert(src, ref, model):
             except (BrokenPipeError, OSError):
                 pass
         try:
-            with subprocess.Popen([CLI, str(src), "--reference", str(ref), "--output", str(temp), "--progress"],
+            material_args = ["--strict-materials"] if (CONFIG / "strict-materials").is_file() else []
+            substitutions = []
+            with subprocess.Popen([CLI, str(src), "--reference", str(ref), "--output", str(temp), "--progress", *material_args],
                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace") as worker:
                 for line in worker.stdout:
                     log.write(line)
+                    if line.startswith("WARNING: ") and "material substitution:" in line:
+                        substitutions.append(line.strip())
                     match = re.match(r"3MF_PROGRESS\|(\d+)\|(.*)", line)
                     if match:
                         update(min(90, int(match[1]) * 90 // 100), match[2])
@@ -101,7 +117,7 @@ def convert(src, ref, model):
                 result = subprocess.run(["gio", "trash", "--", str(src)], capture_output=True, text=True)
                 message = "Original moved to Trash." if result.returncode == 0 else "Could not trash original; preserved."
             update(100, "Conversion complete")
-            return output.name + ": " + message
+            return "\n".join([output.name + ": " + message, *substitutions])
         except Exception as exc:
             log.write(str(exc) + "\n")
             raise ValueError(str(exc) + ". See log: " + log.name) from exc
@@ -120,6 +136,7 @@ def main(args):
             return 0
         if args == ["--preferences"]:
             preferences()
+            material_preferences()
             return 0
         ref = reference()
         if ref is None:

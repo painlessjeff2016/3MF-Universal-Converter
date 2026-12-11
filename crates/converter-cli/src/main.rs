@@ -1,5 +1,5 @@
 use clap::Parser;
-use converter_core::{convert_with_materials, settings::parse_material_map, Options};
+use converter_core::{convert_with_material_policy, settings::parse_material_map, Options};
 use std::path::PathBuf;
 #[derive(Parser)]
 #[command(version, about = "Experimental native universal 3MF converter")]
@@ -20,6 +20,9 @@ struct Args {
     /// Explicit material mappings, e.g. PLA-CF=PLA (comma separated).
     #[arg(long, default_value = "", conflicts_with = "force_monochrome")]
     map_material: String,
+    /// Reject missing material calibration instead of using the first reference filament.
+    #[arg(long)]
+    strict_materials: bool,
     /// Emit the full conversion audit report as JSON on stdout.
     #[arg(long)]
     json: bool,
@@ -100,7 +103,7 @@ fn main() -> std::process::ExitCode {
             return std::process::ExitCode::FAILURE;
         }
     };
-    match convert_with_materials(
+    match convert_with_material_policy(
         &source,
         &reference,
         &output,
@@ -108,6 +111,7 @@ fn main() -> std::process::ExitCode {
             force_monochrome: args.force_monochrome,
         },
         &materials,
+        args.strict_materials,
         |percent, message| {
             if args.progress {
                 eprintln!("3MF_PROGRESS|{percent}|{message}");

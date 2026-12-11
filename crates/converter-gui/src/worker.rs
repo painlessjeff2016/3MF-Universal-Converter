@@ -4,7 +4,7 @@ use crate::{
     state::{self, Job},
 };
 use converter_core::{
-    convert_with_materials,
+    convert_with_material_policy,
     settings::{MaterialMap, Report},
     Options,
 };
@@ -154,9 +154,11 @@ pub fn batch(
         monochrome,
         reports,
         MaterialMap::new(),
+        false,
     );
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn batch_with_materials(
     tx: Sender<Event>,
     ctx: egui::Context,
@@ -165,6 +167,7 @@ pub fn batch_with_materials(
     monochrome: bool,
     reports: bool,
     materials: MaterialMap,
+    strict: bool,
 ) {
     std::thread::spawn(move || {
         let start = Instant::now();
@@ -177,7 +180,7 @@ pub fn batch_with_materials(
             let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 let mut previous = 255;
                 let mut last = Instant::now();
-                convert_with_materials(
+                convert_with_material_policy(
                     &job.source,
                     &reference,
                     &job.output,
@@ -185,6 +188,7 @@ pub fn batch_with_materials(
                         force_monochrome: monochrome,
                     },
                     &materials,
+                    strict,
                     |percent, message| {
                         if percent != previous || last.elapsed() > Duration::from_millis(100) {
                             send(

@@ -31,6 +31,7 @@ pub struct App {
     pub reference: Option<Reference>,
     pub monochrome: bool,
     pub material_map: String,
+    pub strict_materials: bool,
     pub busy: bool,
     pub scanning: bool,
     pub progress: f32,
@@ -71,6 +72,7 @@ impl App {
             reference: None,
             monochrome: false,
             material_map: String::new(),
+            strict_materials: false,
             busy: false,
             scanning: false,
             progress: 0.,
@@ -355,6 +357,7 @@ impl App {
                     self.monochrome,
                     self.config.report,
                     materials,
+                    self.strict_materials,
                 );
             }
             Err(e) => self.notice(format!("{e:#}"), Tone::Error),
@@ -1265,6 +1268,8 @@ impl App {
             if changed{self.refresh_outputs();}
             ui.add_space(4.);
             ui.checkbox(&mut self.config.report,"Write a .report.txt");
+            ui.checkbox(&mut self.strict_materials,"Require matching materials")
+                .on_hover_text("Off by default: missing materials use the first reference filament. Review before printing.");
             ui.label("Material substitutions (optional)");
             ui.text_edit_singleline(&mut self.material_map).on_hover_text("Explicit FROM=TO mappings, comma separated, e.g. PLA-CF=PLA. Uses target reference calibration.");
             ui.checkbox(&mut self.monochrome,"Force monochrome (discard colours)")

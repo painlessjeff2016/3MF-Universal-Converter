@@ -109,12 +109,12 @@ class Parity(unittest.TestCase):
         self.assertEqual(reference.read_bytes(), original_reference)
         return rsout
 
-    def reject(self, monochrome=False):
+    def reject(self, monochrome=False, strict=False):
         source, reference = self.write_inputs()
         output = self.path/'rejected.3mf'
         with self.assertRaises((ValueError, KeyError, OSError, ET.ParseError)):
             convert(source, reference, output, force_monochrome=monochrome)
-        result = self.native(source, reference, output, *(['--force-monochrome'] if monochrome else []))
+        result = self.native(source, reference, output, *(['--force-monochrome'] if monochrome else []), *(['--strict-materials'] if strict else []))
         self.assertNotEqual(result.returncode, 0, result.stdout)
         self.assertIn('ERROR:', result.stderr)
         self.assertNotIn('panicked', result.stderr)
@@ -193,7 +193,7 @@ class Parity(unittest.TestCase):
 
     def test_missing_material(self):
         self.source_settings['filament_type'][0] = 'PETG'
-        self.reject()
+        self.reject(strict=True)
 
     def test_bad_assignment(self):
         self.members['Metadata/model_settings.config'] = self.members['Metadata/model_settings.config'].replace(b'value="3"', b'value="4"')
@@ -265,10 +265,13 @@ class Parity(unittest.TestCase):
         self.source_settings['filament_type'] = ['PLA-CF'] * len(self.source_settings['filament_colour'])
         source, reference = self.write_inputs()
         output = self.path/'mapped.3mf'
-        denied = self.native(source, reference, output)
+        denied = self.native(source, reference, output, '--strict-materials')
         self.assertNotEqual(denied.returncode, 0)
         self.assertFalse(output.exists())
-        result = self.native(source, reference, output, '--map-material', 'PLA-CF=PLA')
+        auto = self.native(source, reference, self.path/'auto.3mf')
+        self.assertEqual(auto.returncode, 0, auto.stderr)
+        self.assertTrue(any('Automatic material substitution: PLA-CF -> PLA' in w for w in json.loads(auto.stdout)['warnings']))
+        result = self.native(source, reference, output, '--map-material', 'PLA-CF=PLA', '--strict-materials')
         self.assertEqual(result.returncode, 0, result.stderr)
         with zipfile.ZipFile(output) as z:
             settings = json.loads(z.read('Metadata/project_settings.config'))

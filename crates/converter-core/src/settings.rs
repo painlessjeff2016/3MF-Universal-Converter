@@ -243,13 +243,14 @@ pub fn parse_material_map(input: &str) -> Result<MaterialMap> {
 }
 
 pub fn palette_mapping(s: &Settings, t: &Settings) -> Result<Vec<usize>> {
-    palette_mapping_with_materials(s, t, &MaterialMap::new())
+    palette_mapping_with_materials(s, t, &MaterialMap::new(), true)
 }
 
 pub fn palette_mapping_with_materials(
     s: &Settings,
     t: &Settings,
     materials: &MaterialMap,
+    strict: bool,
 ) -> Result<Vec<usize>> {
     let colours = array(s, "filament_colour")?;
     let refs = array(t, "filament_colour")?;
@@ -284,6 +285,9 @@ pub fn palette_mapping_with_materials(
                 })
                 .map(|(i, _)| i)
                 .collect();
+            if candidates.is_empty() && !strict {
+                return Ok(0);
+            }
             let fallback = *candidates.first().ok_or_else(|| {
                 anyhow::anyhow!("No reference calibration for material {}", string(m))
             })?;
