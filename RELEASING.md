@@ -12,7 +12,7 @@ named fallback. The manually triggered release workflow publishes an official re
 
 Native Rust installers are also built on Debian 12 (amd64 DEB) and Fedora 43
 (x86_64 RPM), with installation and GUI/CLI smoke tests. They include Dolphin
-service menus and desktop launchers.
+service menus, optional Nautilus integration and desktop launchers.
 
 Each archive contains a versioned top-level directory, the executables, original
 icons, project license, usage instructions, and a `release.json` manifest with
@@ -28,7 +28,7 @@ x86_64 Windows 10/11 with Direct3D 12. No ARM/macOS release is produced.
 ## Publish an official release
 
 1. Set the workspace version in `Cargo.toml`, update `Cargo.lock`, and review
-   `release-notes/vVERSION.md`. The next release is `v0.1.1`.
+   `release-notes/vVERSION.md`. The next release is `v0.2.0`.
 2. Commit to `main` using the normal review/testing process. Wait for all three
    `rust-engine.yml`, `universal-build.yml` and `native-linux-packages.yml` push workflows to pass for that
    exact main commit. Rust validates parity and ZIP64, builds GUI and CLI,
