@@ -40,6 +40,7 @@ def prepare(repo, commit):
         "rust": successful_run(repo, "rust-engine.yml", commit),
         "python": successful_run(repo, "universal-build.yml", commit),
     }
+    native_run = successful_run(repo, "native-linux-packages.yml", commit)
     try:
         existing = json.loads(gh("release", "view", tag, "--repo", repo,
                                  "--json", "isDraft,targetCommitish,url"))
@@ -57,6 +58,25 @@ def prepare(repo, commit):
                    "--dir", str(root / "incoming" / f"{engine}-{system}"))
         output = root / "release"
         package_release.collect(root / "incoming", output, commit)
+        import hashlib
+        for kind, pattern in (
+            ("deb", f"3mf-universal-converter_{version}_amd64.deb"),
+            ("rpm", f"3mf-universal-converter-{version}-1*.x86_64.rpm"),
+        ):
+            folder = root / kind
+            gh("run", "download", native_run, "--repo", repo, "--name",
+               f"native-{kind}", "--dir", str(folder))
+            packages = list(folder.glob(pattern))
+            if len(packages) != 1:
+                raise ValueError(f"Expected one native {kind} package for {version}")
+            package = packages[0]
+            sha = hashlib.sha256(package.read_bytes()).hexdigest()
+            line = f"{sha}  {package.name}"
+            if (folder / "packages.sha256").read_text().strip() != line:
+                raise ValueError(f"Native {kind} checksum mismatch")
+            (output / package.name).write_bytes(package.read_bytes())
+            with (output / "SHA256SUMS").open("a", encoding="utf-8") as sums:
+                sums.write(line + "\n")
         assets = [str(p) for p in sorted(output.iterdir())]
         if existing:
             gh("release", "upload", tag, "--repo", repo, "--clobber", *assets)

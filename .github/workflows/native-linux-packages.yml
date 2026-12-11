@@ -1,0 +1,55 @@
+name: Native Linux packages
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  deb:
+    runs-on: ubuntu-latest
+    container: debian:12
+    steps:
+      - run: apt-get update && apt-get install -y git ca-certificates curl build-essential pkg-config libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev libegl-dev libgl-dev libgl1-mesa-dri dpkg-dev xvfb xauth
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: bash tools/build_deb.sh
+      - name: Install and smoke test
+        run: |
+          apt-get install -y ./dist/*.deb
+          3mf-convert --version
+          LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a 3mf-universal-converter --selftest
+          bash -n /usr/bin/convert-3mf-universal
+          test -f /usr/share/kio/servicemenus/3mf-universal.desktop
+          cd dist && sha256sum *.deb > packages.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-deb
+          path: |
+            dist/*.deb
+            dist/packages.sha256
+          if-no-files-found: error
+  rpm:
+    runs-on: ubuntu-latest
+    container: fedora:43
+    steps:
+      - run: dnf install -y git ca-certificates curl gcc gcc-c++ make pkgconf-pkg-config libxkbcommon-devel libxkbcommon-x11 wayland-devel mesa-libEGL-devel mesa-libGL-devel rpm-build mesa-dri-drivers xorg-x11-server-Xvfb xauth
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: bash tools/build_rpm.sh
+      - name: Install and smoke test
+        run: |
+          dnf install -y ./dist/*.rpm
+          3mf-convert --version
+          LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a 3mf-universal-converter --selftest
+          bash -n /usr/bin/convert-3mf-universal
+          test -f /usr/share/kio/servicemenus/3mf-universal.desktop
+          cd dist && sha256sum *.rpm > packages.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-rpm
+          path: |
+            dist/*.rpm
+            dist/packages.sha256
+          if-no-files-found: error
