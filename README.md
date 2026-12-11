@@ -6,11 +6,22 @@ Convert Bambu Studio and OrcaSlicer 3MF projects using a trusted reference proje
 
 ## Quick start
 
-Requires Python 3 and Tkinter for the desktop GUI. On Debian, install `python3-tk` if necessary. Pillow and tkinterdnd2 are optional extras for previews and drag-and-drop.
+**Recommended: the native Rust desktop.** Choose your platform on the
+[Releases page](https://github.com/painlessjeff2016/3MF-Universal-Converter/releases).
+The Rust packages include the GUI and CLI and do not require Python.
 
-```bash
-python3 universal_gui.py
-```
+| Platform | Recommended package |
+| --- | --- |
+| Linux x86_64 | `3MF-Universal-Converter-Linux-x86_64.tar.gz` |
+| Windows x86_64 | `3MF-Universal-Converter-Windows-x86_64.zip` |
+
+Extract the archive, then launch `3MF-Universal-Converter` on Linux or
+`3MF-Universal-Converter.exe` on Windows. Linux requires glibc 2.35+ and a
+graphical desktop with OpenGL 2.0+ and X11/Wayland libraries; Windows requires
+x86_64 Windows 10/11 with Direct3D 12. See the package's `README.txt` for details.
+These are portable packages, not installers. `SHA256SUMS` accompanies published
+packages. CI build artifacts are also available from
+[Actions](https://github.com/painlessjeff2016/3MF-Universal-Converter/actions).
 
 1. Save a normal OrcaSlicer project using your preferred printer, process and filament profiles.
 2. Select that trusted reference in the converter.
@@ -29,7 +40,26 @@ The reference may contain multiple filament profiles. The converter matches mate
 
 ## CLI
 
-```bash
+The recommended packages include `3mf-convert` (`3mf-convert.exe` on Windows):
+
+```sh
+./3mf-convert "source.3mf" --reference "my-printer.3mf" --output "converted.3mf" --progress
+```
+
+## Python fallback
+
+Choose `3MF-Universal-Converter-Python-Linux-x86_64.tar.gz` or
+`3MF-Universal-Converter-Python-Windows-x86_64.zip` from the same release.
+Launch the executable with `-Python` in its name. Its Python runtime is bundled;
+you do not need to install Python. Package folders and Rust preferences are
+separate so both implementations can coexist.
+
+The original Python app also remains runnable from source. It requires Python
+3 and Tkinter (`python3-tk` on Debian); Pillow and tkinterdnd2 enable previews
+and drag/drop:
+
+```sh
+python3 universal_gui.py
 python3 universal_converter.py "source.3mf" --reference "my-printer.3mf" --output "converted.3mf" --progress
 ```
 
@@ -42,7 +72,9 @@ Current scope is single-nozzle targets, compatible nozzle diameters, matching re
 ## Development
 
 ```bash
+cargo test --workspace --locked
 python3 -m unittest discover -s tests -v
+python3 -m unittest discover -s tools/tests -v
 python3 universal_gui.py --selftest
 ```
 
@@ -56,8 +88,8 @@ Derived from [3MF-to-AD5X by iChristGit](https://github.com/iChristGit/3MF-to-AD
 
 The native egui/eframe GUI and Rust CLI are available alongside the Python
 application. Both use the universal conversion policy; the Rust executables
-run without Python. The Python app, its build workflow, and original icon
-assets remain intact.
+run without Python. The Python application, its source build path, and original
+icon assets remain available.
 
 ```sh
 cargo run --release -p converter-gui
@@ -66,7 +98,8 @@ cargo run --release -p converter-cli -- 'source.3mf' --reference 'trusted refere
 
 See [native GUI features and validation](rust/GUI_PARITY.md) and
 [engine compatibility and parity checks](rust/README.md). Linux and Windows CI
-provide native desktop build artifacts separately from the Python builds;
-these are not installers or a published Rust release. The Rust GUI has been
+provide portable native packages separately from the Python fallback packages.
+See [release preparation](RELEASING.md) for checksums and the draft-only workflow.
+The Rust GUI has been
 tested interactively on Debian/KDE, and Rust-converted projects have been
 confirmed to open and slice in OrcaSlicer. Physical printing remains unvalidated.

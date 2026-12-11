@@ -1,4 +1,4 @@
-name: Rust engine and desktop validation
+name: Rust desktop (recommended) validation and builds
 
 on:
   push:
@@ -30,6 +30,8 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev libegl1-mesa-dev libgl1-mesa-dev libgl1-mesa-dri xvfb xauth
       - name: Check formatting
         run: cargo fmt --all -- --check
+      - name: Test release tooling
+        run: python -m unittest discover -s tools/tests -v
       - name: Check Rust warnings
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Test native core
@@ -62,15 +64,23 @@ jobs:
         run: cargo build --release --locked -p converter-cli
       - name: Build release GUI
         run: cargo build --release --locked -p converter-gui
-      - name: Upload native desktop build
-        uses: actions/upload-artifact@v4
-        with:
-          name: 3MF-Universal-Converter-Rust-${{ runner.os }}
-          path: |
-            target/release/3mf-universal-converter
-            target/release/3mf-universal-converter.exe
-          if-no-files-found: error
       - name: Validate generated ZIP64 projects
         env:
           CONVERTER_LARGE_TESTS: '1'
         run: python -m unittest discover -s rust/tests -p test_large_archive.py -v
+      - name: Package recommended Rust GUI and CLI
+        run: python tools/package_release.py build --kind rust --binaries target/release --commit ${{ github.sha }}
+      - name: Smoke test packaged Rust release (Linux)
+        if: runner.os == 'Linux'
+        env:
+          LIBGL_ALWAYS_SOFTWARE: '1'
+        run: env -u WAYLAND_DISPLAY xvfb-run -a python tools/package_release.py smoke dist/release/3MF-Universal-Converter-Linux-x86_64.tar.gz
+      - name: Smoke test packaged Rust release (Windows)
+        if: runner.os == 'Windows'
+        run: python tools/package_release.py smoke dist/release/3MF-Universal-Converter-Windows-x86_64.zip
+      - name: Upload recommended desktop package
+        uses: actions/upload-artifact@v4
+        with:
+          name: 3MF-Universal-Converter-${{ runner.os }}-x86_64
+          path: dist/release/*
+          if-no-files-found: error

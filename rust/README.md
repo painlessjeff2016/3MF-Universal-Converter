@@ -2,8 +2,8 @@
 
 The Rust workspace ports the **universal** conversion path from Python baseline
 `38da32f` and includes a [native desktop GUI](GUI_PARITY.md). It coexists with
-the Python application; Python sources, packaging, and icon assets remain
-intact. The legacy `bambu2ad5x.py` conversion modes (including Prusa conversion
+the Python application; Python sources, its PyInstaller builder, and icon
+assets remain intact. The legacy `bambu2ad5x.py` conversion modes (including Prusa conversion
 and unused-filament pruning) are outside the Rust port's scope; its
 universal-engine helpers are mirrored.
 
@@ -58,7 +58,9 @@ and concurrent output creation. CI runs on Linux and Windows, builds release
 CLI and GUI executables, and tests generated ZIP64 projects with over 65,535
 entries and a member larger than
 4 GiB. The large payload is compressed zero data and occupies only a few MiB
-on disk. No release is published and the Python packaging workflow is unchanged.
+on disk. CI also builds and smoke-tests portable release packages; the Python
+fallback uses the existing PyInstaller builder with distinct archive names.
+[Release preparation](../RELEASING.md) assembles a draft without publishing it.
 
 `policy_keys.json` is a sorted snapshot of Python's option sets; the parity
 suite checks it against the live baseline so drift fails visibly.
@@ -123,8 +125,8 @@ byte-identical to Python's output.
   More private painted and multi-plate samples can be checked with the same
   local checker.
 - The native egui/eframe frontend is described in [GUI_PARITY.md](GUI_PARITY.md).
-  Desktop installers, legacy Prusa conversion and release packaging remain
-  outside the current Rust implementation.
+  Portable Linux/Windows release packages include the GUI and CLI. Desktop
+  installers and legacy Prusa conversion remain outside this implementation.
 
 Inspect and reslice converted projects in OrcaSlicer before printing. Automatic
 switching and bed-fit warnings have the same conservative intent as Python;

@@ -2,7 +2,8 @@
 
 The `converter-gui` crate is an egui/eframe desktop frontend to the native
 conversion library. It does not execute Python, a CLI subprocess, or scripts
-from a project. The original Python application and its packaging remain intact.
+from a project. The original Python application and PyInstaller builder remain
+available as a fallback.
 
 ```sh
 cargo run --release -p converter-gui
@@ -16,7 +17,9 @@ cargo run --release -p converter-gui -- 'project.3mf' 'source folder' --referenc
 
 The binary is `target/release/3mf-universal-converter` on Linux and
 `target/release/3mf-universal-converter.exe` on Windows. CI attaches these as
-build artifacts; they are not releases or installers.
+portable build artifacts with the CLI, icons, license and usage notes. The
+[release workflow](../RELEASING.md) assembles validated archives into a draft.
+These packages are not installers.
 
 ## Feature map against universal_gui.py
 
