@@ -46,6 +46,8 @@ The recommended packages include `3mf-convert` (`3mf-convert.exe` on Windows):
 ./3mf-convert "source.3mf" --reference "my-printer.3mf" --output "converted.3mf" --progress
 ```
 
+If `--output` is omitted, the native CLI names the output using the reference printer model. Use `3mf-convert --reference my-printer.3mf --printer-suffix` to inspect the suffix.
+
 ## Python fallback
 
 Choose `3MF-Universal-Converter-Python-Linux-x86_64.tar.gz` or
@@ -103,3 +105,100 @@ See [release preparation](RELEASING.md) for checksums and the draft-only workflo
 The Rust GUI has been
 tested interactively on Debian/KDE, and Rust-converted projects have been
 confirmed to open and slice in OrcaSlicer. Physical printing remains unvalidated.
+
+## Linux source builds and Debian package
+
+Install current stable Rust with [rustup](https://rustup.rs/) (older distribution
+Rust packages may not support the locked GUI dependencies).
+
+### Debian / Ubuntu
+
+```sh
+sudo apt update
+sudo apt install build-essential git pkg-config libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev libegl-dev libgl-dev libgl1-mesa-dri
+```
+
+### Fedora
+
+```sh
+sudo dnf install gcc gcc-c++ make git pkgconf-pkg-config libxkbcommon-devel libxkbcommon-x11 wayland-devel mesa-libEGL-devel mesa-libGL-devel
+```
+
+### Build on either distribution
+
+From the repository root, with Rust stable on PATH:
+
+```sh
+cargo test --workspace --locked
+cargo build --release --locked -p converter-cli -p converter-gui
+install -Dm755 target/release/3mf-convert ~/.local/bin/3mf-convert
+install -Dm755 target/release/3mf-universal-converter ~/.local/bin/3mf-universal-converter
+```
+
+For a CLI-only build, use `cargo build --release --locked -p converter-cli`.
+Ensure ~/.local/bin is on your PATH.
+
+### KDE Dolphin integration
+
+Install optional desktop dependencies:
+
+```sh
+# Debian Plasma 5
+sudo apt install kdialog qdbus unzip libglib2.0-bin libnotify-bin
+# Debian Plasma 6: use qdbus-qt6 instead of qdbus, where available.
+# Fedora KDE
+sudo dnf install kdialog qt6-qttools unzip glib2 libnotify
+```
+
+Install the service menu (no root needed):
+
+```sh
+bash integrations/dolphin/install.sh --reference "$HOME/my-printer.3mf"
+```
+
+Add `--trash-original` to opt into moving originals to the desktop Trash
+after a successful conversion and archive check. Otherwise originals stay.
+The reference may also be chosen from Dolphin's **Choose 3MF Printer Reference**
+action. Restart Dolphin if necessary and enable the service in its settings
+if disabled. The menu uses the registered 3MF MIME types; check your file
+association if it does not appear.
+
+Right-click one or more local 3MF projects and select **Convert 3MF to My
+Printer**. A KDE progress dialog follows the native CLI's progress, and
+outputs are saved alongside the input as `*_<printer>.3mf` (for example `*_AD5X.3mf`, `*_AD5M.3mf`, or `*_C5P.3mf`). Existing
+outputs and the reference itself are skipped. Logs are stored under
+`$XDG_CACHE_HOME/3mf-universal-converter` (default ~/.cache).
+Archive validation is not a guarantee of printability; inspect and reslice.
+The progress window is informational; closing it is not a cancellation command.
+
+Uninstall the user integration with
+`bash integrations/dolphin/uninstall.sh`.
+
+### Build and install a .deb
+
+On Debian/Ubuntu, after installing the build dependencies above:
+
+```sh
+sudo apt install dpkg-dev
+bash tools/build_deb.sh
+sudo apt install ./dist/3mf-universal-converter_*.deb
+```
+
+The package includes the GUI, CLI, launcher, icon and system-wide Plasma
+5/6 menus. It derives its version from the CLI and architecture from dpkg,
+and calculates linked-library dependencies on the build host. Build on
+the oldest Debian release you intend to support; a package built on newer
+glibc may not work on older systems. This is a native binary package,
+not an official Debian source package.
+
+Use the menu to choose a reference after installation. To enable automatic
+trashing for the system-wide menu:
+
+```sh
+mkdir -p "${XDG_CONFIG_HOME:-$HOME/.config}/3mf-universal-converter/dolphin"
+touch "${XDG_CONFIG_HOME:-$HOME/.config}/3mf-universal-converter/dolphin/trash-original"
+```
+
+Remove that marker to disable trashing. If you already installed the
+per-user menu, uninstall it before switching to the system package.
+Remove the package with `sudo apt remove 3mf-universal-converter`.

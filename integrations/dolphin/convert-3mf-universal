@@ -1,0 +1,95 @@
+#!/usr/bin/env bash
+set -uo pipefail
+export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
+config="${XDG_CONFIG_HOME:-$HOME/.config}/3mf-universal-converter/dolphin"
+fail() { kdialog --title "3MF Universal Converter" --error "$1"; }
+command -v kdialog >/dev/null || exit 1
+for dep in 3mf-convert unzip gio notify-send; do
+    command -v "$dep" >/dev/null || { fail "Missing dependency: $dep"; exit 1; }
+done
+qdbus_bin=""
+for candidate in qdbus6 qdbus-qt6 qdbus qdbus-qt5 /usr/lib/qt6/bin/qdbus; do
+    if command -v "$candidate" >/dev/null; then qdbus_bin="$candidate"; break; fi
+done
+[[ -n "$qdbus_bin" ]] || { fail "Qt D-Bus utility not found."; exit 1; }
+if [[ "${1:-}" == --configure ]]; then
+    reference="$(kdialog --title "Choose trusted printer reference" --getopenfilename "$HOME" '*.3mf|3MF projects')" || exit 0
+    [[ -f "$reference" ]] || exit 1
+    mkdir -p -- "$config" || exit 1
+    printf '%s\n' "$reference" > "$config/reference"
+    exit
+fi
+reference=""
+[[ ! -f "$config/reference" ]] || IFS= read -r reference < "$config/reference"
+if [[ ! -f "$reference" ]]; then
+    "$0" --configure || exit 1
+    [[ -f "$config/reference" ]] || exit 0
+    IFS= read -r reference < "$config/reference"
+fi
+[[ -f "$reference" ]] || exit 1
+suffix="$(3mf-convert --reference "$reference" --printer-suffix)" || { fail "Cannot read printer model from reference. Update the Rust CLI if necessary."; exit 1; }
+[[ "$suffix" =~ ^[A-Za-z0-9_]{1,64}$ ]] || { fail "Invalid printer filename suffix."; exit 1; }
+cache="${XDG_CACHE_HOME:-$HOME/.cache}/3mf-universal-converter"
+mkdir -p -- "$cache" || exit 1
+dialog=()
+work=""
+close_dialog() {
+    if (( ${#dialog[@]} == 2 )); then "$qdbus_bin" "${dialog[@]}" close >/dev/null 2>&1 || :; fi
+    dialog=()
+}
+cleanup() { close_dialog; [[ -z "$work" ]] || rm -rf -- "$work"; }
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+progress() {
+    if (( ${#dialog[@]} == 2 )); then
+        "$qdbus_bin" "${dialog[@]}" Set "" value "$1" >/dev/null 2>&1 || :
+        "$qdbus_bin" "${dialog[@]}" setLabelText "$2" >/dev/null 2>&1 || :
+    fi
+}
+status=0
+for src in "$@"; do
+    [[ -f "$src" && "${src,,}" == *.3mf ]] || continue
+    [[ ! "$src" -ef "$reference" && "${src,,}" != *_universal.3mf && "${src,,}" != *_"${suffix,,}".3mf ]] || continue
+    src="$(realpath -- "$src")" || { status=1; continue; }
+    output="${src%.*}_${suffix}.3mf"
+    if [[ -e "$output" || -L "$output" ]]; then
+        notify-send "3MF conversion skipped" "Output already exists: $(basename "$output")"
+        continue
+    fi
+    work="$(mktemp -d -- "$(dirname -- "$src")/.3mf-convert.XXXXXXXX")" || { fail "Cannot create temporary output."; status=1; continue; }
+    temp="$work/converted.3mf"
+    log="$(mktemp "$cache/conversion-XXXXXXXX.log")" || exit 1
+    read -r -a dialog <<< "$(kdialog --title "3MF Universal Converter" --progressbar "Preparing conversion..." 100)"
+    progress 0 "Converting $(basename "$src")"
+    3mf-convert "$src" --reference "$reference" --output "$temp" --progress 2>&1 |
+        while IFS= read -r line; do
+            printf '%s\n' "$line"
+            if [[ "$line" =~ ^3MF_PROGRESS\|([0-9]{1,3})\|(.*)$ ]]; then
+                percent=$((10#${BASH_REMATCH[1]}))
+                (( percent > 100 )) && percent=100
+                progress "$((percent * 90 / 100))" "${BASH_REMATCH[2]}"
+            fi
+        done > "$log"
+    result=${PIPESTATUS[0]}
+    progress 95 "Validating converted archive..."
+    if [[ "$result" == 0 && -s "$temp" ]] &&
+       unzip -tqq "$temp" >> "$log" 2>&1 &&
+       unzip -p "$temp" Metadata/project_settings.config >/dev/null 2>> "$log" &&
+       ln -T -- "$temp" "$output" >> "$log" 2>&1; then
+        message="Original preserved."
+        if [[ -f "$config/trash-original" ]]; then
+            if gio trash -- "$src" >> "$log" 2>&1; then message="Original moved to Trash."; else message="Could not trash original; it was preserved."; fi
+        fi
+        progress 100 "Conversion successful!"
+        notify-send "3MF conversion complete" "$(basename "$output"): $message"
+    else
+        status=1
+        close_dialog
+        fail "Conversion failed. Original preserved. Log: $log"
+    fi
+    close_dialog
+    rm -rf -- "$work"
+    work=""
+done
+exit "$status"
