@@ -24,16 +24,19 @@ Terminal=false
 Categories=Graphics;Utility;
 EOF
 # Calculate linked-library dependencies using Debian's native tooling.
-deps="$(dpkg-shlibdeps --ignore-missing-info -O -e"$stage/usr/bin/3mf-convert" -e"$stage/usr/bin/3mf-universal-converter" | sed -n 's/^shlibs:Depends=//p')"
+mkdir -p "$stage/debian"
+printf 'Source: 3mf-universal-converter\n\nPackage: 3mf-universal-converter\nArchitecture: any\nDescription: Universal 3MF converter\n' > "$stage/debian/control"
+deps="$(cd "$stage" && dpkg-shlibdeps -O -eusr/bin/3mf-convert -eusr/bin/3mf-universal-converter | sed -n 's/^shlibs:Depends=//p')"
+rm -rf -- "$stage/debian"
 cat > "$stage/DEBIAN/control" <<EOF
 Package: 3mf-universal-converter
 Version: $version
 Architecture: $arch
-Maintainer: 3MF Universal Converter contributors
+Maintainer: 3MF Universal Converter contributors <painlessjeff2016@users.noreply.github.com>
 Section: graphics
 Priority: optional
-Depends: ${deps:+$deps, }libgl1, libegl1
-Recommends: kdialog, unzip, libglib2.0-bin, libnotify-bin, qdbus | qt6-tools-dev-tools
+Depends: ${deps:+$deps, }libgl1, libegl1, libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, libgl1-mesa-dri
+Recommends: kdialog, unzip, libglib2.0-bin, libnotify-bin, qdbus-qt6 | qdbus
 Description: Universal 3MF project converter
  Native Rust CLI and desktop application with optional KDE Dolphin actions.
 EOF
