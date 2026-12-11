@@ -61,8 +61,7 @@ file manager work without changing file associations. Wayland compositors
 control window placement; restoring absolute coordinates is not supported by
 that protocol. Windows uses its native file picker, Explorer, and the wgpu
 Direct3D 12 renderer so that a legacy OpenGL driver does not prevent startup.
-Linux uses the Glow/OpenGL renderer. macOS builds
-have not been validated in this milestone.
+Linux uses the Glow/OpenGL renderer. macOS builds have not been validated.
 
 On Debian, building requires the usual Rust toolchain and development packages
 for X11/Wayland/OpenGL. CI installs `libxkbcommon-dev`, `libwayland-dev`,
@@ -93,6 +92,13 @@ Headless egui layout tests cover both themes at minimum and large widths. CI
 builds and tests on Linux and Windows, renders native smoke-test frames, retains
 the engine's Python parity and ZIP64 checks, and uploads desktop executables.
 
-Platform-native file-picker interaction and OS drag/drop are implemented through
-rfd/winit; the automated smoke test bypasses OS-owned picker dialogs. Installer,
-Dolphin service-menu and Pretty Please Print integration remain separate work.
+On 2026-12-11, the project owner tested the native GUI on Debian/KDE with a real
+HueForge project and confirmed that file pickers and drag/drop work. They also
+confirmed that Rust-converted files open and slice in OrcaSlicer. These are
+hands-on user validation results; the automated smoke test still bypasses
+OS-owned picker dialogs. Windows has automated native GUI validation, without
+a corresponding claim of hands-on picker or drag/drop testing. Physical prints
+have not been validated.
+
+Installers, Dolphin service-menu and Pretty Please Print integration remain
+separate work. The Python app and its packaging continue alongside Rust.

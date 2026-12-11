@@ -1,10 +1,11 @@
-# Experimental Rust engine and CLI
+# Rust engine and CLI
 
-This branch ports the **universal** conversion path from Python baseline
-`38da32f`. The Python application and icon assets remain intact. This is an
-engine/CLI milestone, not a replacement desktop release. The legacy
-`bambu2ad5x.py` conversion modes (including Prusa conversion and unused-filament
-pruning) are outside this milestone; its universal-engine helpers are mirrored.
+The Rust workspace ports the **universal** conversion path from Python baseline
+`38da32f` and includes a [native desktop GUI](GUI_PARITY.md). It coexists with
+the Python application; Python sources, packaging, and icon assets remain
+intact. The legacy `bambu2ad5x.py` conversion modes (including Prusa conversion
+and unused-filament pruning) are outside the Rust port's scope; its
+universal-engine helpers are mirrored.
 
 ## Build and use
 
@@ -33,7 +34,7 @@ credentials are cleared. Unknown source archive payloads are preserved, while
 stale slice caches are omitted.
 
 The core crate exposes `convert`, `Options`, a serializable `Report`, and a
-progress callback for a future GUI. It has no Python runtime dependency.
+progress callback used by the native GUI. It has no Python runtime dependency.
 
 ## Validation
 
@@ -52,9 +53,10 @@ and native binary independently. They compare complete settings, report
 membership (ordering is not contractual), semantic XML including numeric
 transforms, unchanged binary payloads, timestamps, permissions, entry comments,
 and archive comments. Tests also verify that inputs stay unchanged and errors
-publish no output. The native suite exercises component cycles, malformed XML and concurrent
-output creation. CI runs on Linux and Windows, builds a release CLI, and tests
-generated ZIP64 projects with over 65,535 entries and a member larger than
+publish no output. The native suite exercises component cycles, malformed XML
+and concurrent output creation. CI runs on Linux and Windows, builds release
+CLI and GUI executables, and tests generated ZIP64 projects with over 65,535
+entries and a member larger than
 4 GiB. The large payload is compressed zero data and occupies only a few MiB
 on disk. No release is published and the Python packaging workflow is unchanged.
 
@@ -115,12 +117,14 @@ byte-identical to Python's output.
   changed archive. Ordinary ZIP64 archives remain independently readable.
 - Real-file validation includes a private four-colour P1S HueForge project
   converted against the bundled AD5X reference. Its 18 retained members,
-  settings and audit report match the Python result. Physical prints and every
-  slicer/firmware combination have not been validated. More private painted and
-  multi-plate samples can be checked with the same local checker.
+  settings and audit report match the Python result. On 2026-12-11, the project
+  owner confirmed that Rust-converted files open and slice in OrcaSlicer.
+  Physical prints and every slicer/firmware combination have not been validated.
+  More private painted and multi-plate samples can be checked with the same
+  local checker.
 - The native egui/eframe frontend is described in [GUI_PARITY.md](GUI_PARITY.md).
   Desktop installers, legacy Prusa conversion and release packaging remain
-  outside this engine milestone.
+  outside the current Rust implementation.
 
 Inspect and reslice converted projects in OrcaSlicer before printing. Automatic
 switching and bed-fit warnings have the same conservative intent as Python;
