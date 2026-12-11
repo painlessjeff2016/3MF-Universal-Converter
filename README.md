@@ -12,14 +12,16 @@ The Rust packages include the GUI and CLI and do not require Python.
 
 | Platform | Recommended package |
 | --- | --- |
+| Debian / Ubuntu x86_64 | `3mf-universal-converter_VERSION_amd64.deb` |
+| Fedora x86_64 | `3mf-universal-converter-VERSION-1.fc43.x86_64.rpm` |
 | Linux x86_64 | `3MF-Universal-Converter-Linux-x86_64.tar.gz` |
 | Windows x86_64 | `3MF-Universal-Converter-Windows-x86_64.zip` |
 
-Extract the archive, then launch `3MF-Universal-Converter` on Linux or
+For native packages, install with `sudo apt install ./FILE.deb` or `sudo dnf install ./FILE.rpm`. For portable packages, extract the archive, then launch `3MF-Universal-Converter` on Linux or
 `3MF-Universal-Converter.exe` on Windows. Linux requires glibc 2.35+ and a
 graphical desktop with OpenGL 2.0+ and X11/Wayland libraries; Windows requires
 x86_64 Windows 10/11 with Direct3D 12. See the package's `README.txt` for details.
-These are portable packages, not installers. `SHA256SUMS` accompanies published
+The archives are portable; the DEB and RPM install system launchers and Dolphin integration. `SHA256SUMS` accompanies published
 packages. CI build artifacts are also available from
 [Actions](https://github.com/painlessjeff2016/3MF-Universal-Converter/actions).
 
@@ -202,3 +204,31 @@ touch "${XDG_CONFIG_HOME:-$HOME/.config}/3mf-universal-converter/dolphin/trash-o
 Remove that marker to disable trashing. If you already installed the
 per-user menu, uninstall it before switching to the system package.
 Remove the package with `sudo apt remove 3mf-universal-converter`.
+
+### Build and install a Fedora RPM
+
+After installing the Fedora source-build dependencies above:
+
+```sh
+sudo dnf install rpm-build
+bash tools/build_rpm.sh
+sudo dnf install ./dist/3mf-universal-converter-*.rpm
+```
+
+The RPM includes the same GUI, CLI, icon and KDE menus as the DEB. CI builds
+on Fedora 43 x86_64 and Debian 12 amd64. Compatibility with older Fedora releases
+is not guaranteed. Remove with `sudo dnf remove 3mf-universal-converter`.
+
+### Troubleshooting an old desktop launcher
+
+If the installed GUI starts from `/usr/bin/3mf-universal-converter` but not
+from the KDE menu, an older per-user desktop entry may override the package's
+launcher. Inspect it first; if obsolete, back it up and rebuild the KDE cache:
+
+```sh
+mv ~/.local/share/applications/3mf-universal-converter.desktop ~/.local/share/applications/3mf-universal-converter.desktop.bak
+kbuildsycoca5 --noincremental # Plasma 5; use kbuildsycoca6 on Plasma 6
+```
+
+Re-pin any obsolete taskbar shortcut if necessary. The package does not modify
+or remove user-owned launchers.
