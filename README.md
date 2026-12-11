@@ -51,3 +51,22 @@ The universal GUI uses dedicated artwork at `assets/universal-icon.png` and `ass
 ## Attribution
 
 Derived from [3MF-to-AD5X by iChristGit](https://github.com/iChristGit/3MF-to-AD5X), with subsequent contributions retained in the Git history. The project retains the original MIT license; see [LICENSE](LICENSE).
+
+## Native Rust desktop and CLI
+
+The native egui/eframe GUI and Rust CLI are available alongside the Python
+application. Both use the universal conversion policy; the Rust executables
+run without Python. The Python app, its build workflow, and original icon
+assets remain intact.
+
+```sh
+cargo run --release -p converter-gui
+cargo run --release -p converter-cli -- 'source.3mf' --reference 'trusted reference.3mf' -o 'converted.3mf'
+```
+
+See [native GUI features and validation](rust/GUI_PARITY.md) and
+[engine compatibility and parity checks](rust/README.md). Linux and Windows CI
+provide native desktop build artifacts separately from the Python builds;
+these are not installers or a published Rust release. The Rust GUI has been
+tested interactively on Debian/KDE, and Rust-converted projects have been
+confirmed to open and slice in OrcaSlicer. Physical printing remains unvalidated.
