@@ -450,7 +450,7 @@ dependencies = [
 
 [[package]]
 name = "converter-cli"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "clap",
  "converter-core",
@@ -459,7 +459,7 @@ dependencies = [
 
 [[package]]
 name = "converter-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "quick-xml",
@@ -473,7 +473,7 @@ dependencies = [
 
 [[package]]
 name = "converter-gui"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "converter-core",
