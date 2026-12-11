@@ -21,7 +21,7 @@ launcher="$bin/convert-3mf-universal"
 launcher=${launcher//\\/\\\\\\\\}
 launcher=${launcher//\"/\\\\\"}
 launcher=${launcher//\$/\\\\\$}
-launcher=${launcher//`/\\\\`}
+launcher=${launcher//\`/\\\\\`}
 launcher=${launcher//%/%%}
 for menu in "$data/kio/servicemenus" "$data/kservices5/ServiceMenus"; do
     while IFS= read -r line; do
