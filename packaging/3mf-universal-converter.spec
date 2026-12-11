@@ -10,6 +10,10 @@ Source2:        convert-3mf-universal
 Source3:        LICENSE
 Source4:        universal-icon.png
 Source5:        3mf-universal.desktop
+Source6:        3mf-universal.py
+Source7:        nautilus-helper.py
+Suggests:       nautilus-python
+Suggests:       zenity
 Requires:       libxkbcommon
 Requires:       libxkbcommon-x11
 Requires:       libglvnd-glx
@@ -34,6 +38,8 @@ install -Dm644 %{SOURCE3} %{buildroot}%{_licensedir}/%{name}/LICENSE
 install -Dm644 %{SOURCE4} %{buildroot}%{_datadir}/pixmaps/%{name}.png
 install -Dm755 %{SOURCE5} %{buildroot}%{_datadir}/kio/servicemenus/3mf-universal.desktop
 install -Dm755 %{SOURCE5} %{buildroot}%{_datadir}/kservices5/ServiceMenus/3mf-universal.desktop
+install -Dm644 %{SOURCE6} %{buildroot}%{_datadir}/nautilus-python/extensions/3mf-universal.py
+install -Dm644 %{SOURCE7} %{buildroot}%{_datadir}/3mf-universal-converter/nautilus-helper.py
 mkdir -p %{buildroot}%{_datadir}/applications
 cat > %{buildroot}%{_datadir}/applications/%{name}.desktop <<'EOF'
 [Desktop Entry]
@@ -46,6 +52,8 @@ Categories=Graphics;Utility;
 EOF
 
 %files
+%{_datadir}/nautilus-python/extensions/3mf-universal.py
+%{_datadir}/3mf-universal-converter/nautilus-helper.py
 %license %{_licensedir}/%{name}/LICENSE
 %{_bindir}/3mf-convert
 %{_bindir}/3mf-universal-converter
