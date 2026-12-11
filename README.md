@@ -46,6 +46,8 @@ The recommended packages include `3mf-convert` (`3mf-convert.exe` on Windows):
 ./3mf-convert "source.3mf" --reference "my-printer.3mf" --output "converted.3mf" --progress
 ```
 
+If `--output` is omitted, the native CLI names the output using the reference printer model. Use `3mf-convert --reference my-printer.3mf --printer-suffix` to inspect the suffix.
+
 ## Python fallback
 
 Choose `3MF-Universal-Converter-Python-Linux-x86_64.tar.gz` or
@@ -163,7 +165,7 @@ association if it does not appear.
 
 Right-click one or more local 3MF projects and select **Convert 3MF to My
 Printer**. A KDE progress dialog follows the native CLI's progress, and
-outputs are saved alongside the input as `*_Universal.3mf`. Existing
+outputs are saved alongside the input as `*_<printer>.3mf` (for example `*_AD5X.3mf`, `*_AD5M.3mf`, or `*_C5P.3mf`). Existing
 outputs and the reference itself are skipped. Logs are stored under
 `$XDG_CACHE_HOME/3mf-universal-converter` (default ~/.cache).
 Archive validation is not a guarantee of printability; inspect and reslice.
