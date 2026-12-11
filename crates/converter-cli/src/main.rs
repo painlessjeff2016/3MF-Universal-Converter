@@ -30,12 +30,21 @@ fn expand(path: PathBuf) -> PathBuf {
     path
 }
 fn model_suffix(model: &str) -> String {
-    let compact: String = model.chars().filter(|c| c.is_ascii_alphanumeric())
-        .map(|c| c.to_ascii_lowercase()).collect();
+    let compact: String = model
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .map(|c| c.to_ascii_lowercase())
+        .collect();
     match compact.as_str() {
-        "flashforgeadventurer5x" | "adventurer5x" | "flashforgead5x" | "ad5x" => return "AD5X".into(),
-        "flashforgeadventurer5m" | "adventurer5m" | "flashforgead5m" | "ad5m" => return "AD5M".into(),
-        "flashforgeadventurer5mpro" | "adventurer5mpro" | "flashforgead5mpro" | "ad5mpro" => return "AD5MPro".into(),
+        "flashforgeadventurer5x" | "adventurer5x" | "flashforgead5x" | "ad5x" => {
+            return "AD5X".into()
+        }
+        "flashforgeadventurer5m" | "adventurer5m" | "flashforgead5m" | "ad5m" => {
+            return "AD5M".into()
+        }
+        "flashforgeadventurer5mpro" | "adventurer5mpro" | "flashforgead5mpro" | "ad5mpro" => {
+            return "AD5MPro".into()
+        }
         "flashforgecreator5pro" | "creator5pro" | "flashforgec5p" | "c5p" => return "C5P".into(),
         _ => {}
     }
@@ -48,7 +57,11 @@ fn model_suffix(model: &str) -> String {
         }
     }
     let suffix: String = suffix.trim_end_matches('_').chars().take(64).collect();
-    if suffix.is_empty() { "Printer".into() } else { suffix }
+    if suffix.is_empty() {
+        "Printer".into()
+    } else {
+        suffix
+    }
 }
 
 fn main() -> std::process::ExitCode {
