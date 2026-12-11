@@ -6,6 +6,7 @@ from gi.repository import GObject, Nautilus
 HELPER = "/usr/share/3mf-universal-converter/nautilus-helper.py"
 
 class UniversalConverter(GObject.GObject, Nautilus.MenuProvider):
+    __gtype_name__ = "Universal3MFConverter"
     def get_file_items(self, *args):
         files = args[-1]
         paths = [f.get_location().get_path() for f in files]
