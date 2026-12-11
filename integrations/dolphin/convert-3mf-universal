@@ -27,6 +27,8 @@ if [[ ! -f "$reference" ]]; then
     IFS= read -r reference < "$config/reference"
 fi
 [[ -f "$reference" ]] || exit 1
+suffix="$(3mf-convert --reference "$reference" --printer-suffix)" || { fail "Cannot read printer model from reference. Update the Rust CLI if necessary."; exit 1; }
+[[ "$suffix" =~ ^[A-Za-z0-9_]{1,64}$ ]] || { fail "Invalid printer filename suffix."; exit 1; }
 cache="${XDG_CACHE_HOME:-$HOME/.cache}/3mf-universal-converter"
 mkdir -p -- "$cache" || exit 1
 dialog=()
@@ -48,9 +50,9 @@ progress() {
 status=0
 for src in "$@"; do
     [[ -f "$src" && "${src,,}" == *.3mf ]] || continue
-    [[ ! "$src" -ef "$reference" && "${src,,}" != *_universal.3mf ]] || continue
+    [[ ! "$src" -ef "$reference" && "${src,,}" != *_universal.3mf && "${src,,}" != *_"${suffix,,}".3mf ]] || continue
     src="$(realpath -- "$src")" || { status=1; continue; }
-    output="${src%.*}_Universal.3mf"
+    output="${src%.*}_${suffix}.3mf"
     if [[ -e "$output" || -L "$output" ]]; then
         notify-send "3MF conversion skipped" "Output already exists: $(basename "$output")"
         continue
