@@ -33,7 +33,7 @@ def validate_layer_changes(data, count, plate_ids):
         if len(info) != 1:
             raise ValueError("Expected one plate_info per layer-change plate")
         pid = int(info[0].get("id", "0"))
-        if pid not in plate_ids or pid in seen:
+        if pid < 1 or pid in seen:
             raise ValueError("Invalid or duplicate layer-change plate")
         seen.add(pid)
         previous = -1
@@ -48,6 +48,10 @@ def validate_layer_changes(data, count, plate_ids):
                 if node.get("value") not in {"MultiAsSingle", "SingleExtruder", "MultiExtruder"}:
                     raise ValueError("Unsupported layer-change mode")
             elif tag == "layer":
+                # Bambu may retain empty entries for deleted plates. Actual
+                # transitions still require a plate in the project layout.
+                if pid not in plate_ids:
+                    raise ValueError("Layer colour transition references a missing plate")
                 attributes(node, ("top_z", "type", "extruder", "color", "gcode", "extra"))
                 if node.get("gcode") not in COMMANDS or node.get("type") != "2" or node.get("extra", ""):
                     raise ValueError("Unsupported or executable custom layer G-code")

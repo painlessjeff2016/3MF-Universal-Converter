@@ -277,3 +277,42 @@ fn build_items_must_belong_to_the_root_build_section() {
         assert!(geometry::translate(model.as_bytes(), &shifts).is_err());
     }
 }
+
+#[test]
+fn deleted_plate_entries_are_allowed_only_without_layer_commands() {
+    let plates = std::collections::BTreeMap::from([(1, vec!["1".into()])]);
+    let wrap = |body: &str| format!("<custom_gcodes_per_layer>{body}</custom_gcodes_per_layer>");
+    let empty = "<plate><plate_info id='12'/><mode value='MultiExtruder'/></plate>";
+    assert_eq!(
+        project::validate_layers(wrap(empty).as_bytes(), 9, &plates).unwrap(),
+        0
+    );
+    let active = "<plate><plate_info id='1'/><layer top_z='0.4' type='2' extruder='2' gcode='tool_change'/></plate>";
+    assert_eq!(
+        project::validate_layers(wrap(&format!("{active}{empty}")).as_bytes(), 9, &plates).unwrap(),
+        1
+    );
+    for body in [
+        "<plate_info id='0'/>",
+        "<plate_info id='-1'/>",
+        "<plate_info/>",
+        "<plate_info id='12'/><plate_info id='13'/>",
+        "<plate_info id='12'/><mode value='unknown'/>",
+        "<plate_info id='12'/><mode value='MultiExtruder' gcode='G28'/>",
+        "<plate_info id='12'/><code gcode='G28'/>",
+        "<plate_info id='12'/><mode value='MultiExtruder'><code/></mode>",
+        "<plate_info id='12'/>G28",
+        "<plate_info id='12'/><layer top_z='0.4' type='2' extruder='2' gcode='tool_change'/>",
+        "<plate_info id='12'/></plate><plate><plate_info id='12'/>",
+    ] {
+        assert!(
+            project::validate_layers(
+                wrap(&format!("<plate>{body}</plate>")).as_bytes(),
+                9,
+                &plates
+            )
+            .is_err(),
+            "{body}"
+        );
+    }
+}
