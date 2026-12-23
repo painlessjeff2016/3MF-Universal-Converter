@@ -28,7 +28,7 @@ x86_64 Windows 10/11 with Direct3D 12. No ARM/macOS release is produced.
 ## Publish an official release
 
 1. Set the workspace version in `Cargo.toml`, update `Cargo.lock`, and review
-   `release-notes/vVERSION.md`. The next release is `v0.3.0`.
+   `release-notes/vVERSION.md`. The current patch release is `v0.3.1`.
 2. Commit to `main` using the normal review/testing process. Wait for all three
    `rust-engine.yml`, `universal-build.yml` and `native-linux-packages.yml` push workflows to pass for that
    exact main commit. Rust validates parity and ZIP64, builds GUI and CLI,
@@ -46,6 +46,17 @@ archive checksum, checks that versions and commit IDs agree, and generates a
 combined `SHA256SUMS`. It stages all seven verified assets privately, checks the asset list and current main commit again, then publishes the release as latest (not a prerelease). No second manual approval is needed. An interrupted upload can be retried for a draft targeting the same commit; published releases and drafts targeting another commit are rejected.
 Packages are not code-signed; checksums detect damaged downloads, not publisher
 identity.
+
+To prepare a reviewable draft without publishing or changing the latest release,
+run the same verified-artifact assembly locally instead of the publishing workflow:
+
+```sh
+GITHUB_REPOSITORY=painlessjeff2016/3MF-Universal-Converter python3 tools/prepare_release.py --commit FULL_MAIN_COMMIT_SHA --draft-only
+```
+
+This requires GitHub CLI authentication and the same three successful main CI
+runs. The draft receives all six packages and `SHA256SUMS`, with the same source
+commit and asset-list checks as publication. Publish it only when requested.
 
 ## Local packaging checks
 

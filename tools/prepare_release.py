@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Publish an official release from verified successful main CI artifacts."""
+"""Prepare or publish a release from verified successful main CI artifacts."""
 import argparse
 import json
 import os
@@ -27,7 +27,7 @@ def successful_run(repo, workflow, commit):
     return str(runs[0]["id"])
 
 
-def publish(repo, tag, commit, notes, assets, existing):
+def publish(repo, tag, commit, notes, assets, existing, *, draft_only=False):
     # Stage assets privately to avoid exposing an interrupted upload.
     if existing:
         gh("release", "upload", tag, "--repo", repo, "--clobber", *assets)
@@ -43,11 +43,12 @@ def publish(repo, tag, commit, notes, assets, existing):
         raise ValueError("Staged release assets do not match the verified package set")
     if json.loads(gh("api", f"repos/{repo}/commits/main"))["sha"] != commit:
         raise ValueError("Main advanced during release preparation")
-    gh("release", "edit", tag, "--repo", repo, "--draft=false", "--prerelease=false", "--latest")
+    if not draft_only:
+        gh("release", "edit", tag, "--repo", repo, "--draft=false", "--prerelease=false", "--latest")
     print(gh("release", "view", tag, "--repo", repo, "--json", "url", "--jq", ".url").strip())
 
 
-def prepare(repo, commit):
+def prepare(repo, commit, *, draft_only=False):
     version = tomllib.loads((package_release.ROOT / "Cargo.toml").read_text())["workspace"]["package"]["version"]
     tag = "v" + version
     notes = package_release.ROOT / "release-notes" / (tag + ".md")
@@ -98,11 +99,12 @@ def prepare(repo, commit):
             with (output / "SHA256SUMS").open("a", encoding="utf-8") as sums:
                 sums.write(line + "\n")
         assets = [str(p) for p in sorted(output.iterdir())]
-        publish(repo, tag, commit, notes, assets, existing)
+        publish(repo, tag, commit, notes, assets, existing, draft_only=draft_only)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--commit", required=True)
+    parser.add_argument("--draft-only", action="store_true", help="Stage verified assets without publishing or changing latest")
     args = parser.parse_args()
-    prepare(os.environ["GITHUB_REPOSITORY"], args.commit)
+    prepare(os.environ["GITHUB_REPOSITORY"], args.commit, draft_only=args.draft_only)
