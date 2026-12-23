@@ -18,6 +18,37 @@ class TestUniversalHueForge(unittest.TestCase):
         with self.assertRaises(ValueError):
             validate_layer_changes(LAYER_CHANGES, 5, {2: ["1"]})
 
+    def test_empty_entries_for_deleted_plates_are_harmless(self):
+        plates = b"".join(
+            f'<plate><plate_info id="{pid}"/><mode value="MultiExtruder"/></plate>'.encode()
+            for pid in range(1, 14)
+        )
+        data = b"<custom_gcodes_per_layer>" + plates + b"</custom_gcodes_per_layer>"
+        self.assertEqual(validate_layer_changes(data, 9, {pid: [] for pid in range(1, 12)}), [])
+        mixed = LAYER_CHANGES.replace(
+            b"</custom_gcodes_per_layer>",
+            b'<plate><plate_info id="12"/><mode value="MultiExtruder"/></plate></custom_gcodes_per_layer>',
+        )
+        self.assertEqual(validate_layer_changes(mixed, 5, {1: ["1"]}),
+                         validate_layer_changes(LAYER_CHANGES, 5, {1: ["1"]}))
+
+    def test_empty_orphan_entries_still_require_valid_metadata(self):
+        for body in (
+            b'<plate_info id="0"/>',
+            b'<plate_info id="-1"/>',
+            b'<plate_info/>',
+            b'<plate_info id="12"/><plate_info id="13"/>',
+            b'<plate_info id="12"/><mode value="unknown"/>',
+            b'<plate_info id="12"/><mode value="MultiExtruder" gcode="G28"/>',
+            b'<plate_info id="12"/><code gcode="G28"/>',
+            b'<plate_info id="12"/><mode value="MultiExtruder"><code/></mode>',
+            b'<plate_info id="12"/>G28',
+            b'<plate_info id="12"/></plate><plate><plate_info id="12"/>',
+        ):
+            with self.subTest(body=body), self.assertRaises(ValueError):
+                validate_layer_changes(b"<custom_gcodes_per_layer><plate>" + body
+                                       + b"</plate></custom_gcodes_per_layer>", 9, {1: []})
+
     def test_reject_raw_command(self):
         data = LAYER_CHANGES.replace(b'gcode="tool_change"', b'gcode="G28"')
         with self.assertRaises(ValueError):

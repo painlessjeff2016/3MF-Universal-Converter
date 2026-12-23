@@ -141,6 +141,33 @@ class Parity(unittest.TestCase):
         self.members['Metadata/custom_gcode_per_layer.xml'] = (FIXTURES/'layer-changes.xml').read_bytes()
         self.compare()
 
+    def test_empty_layer_entries_for_deleted_plates_are_preserved(self):
+        self.members['Metadata/custom_gcode_per_layer.xml'] = (
+            b'<custom_gcodes_per_layer><plate><plate_info id="1"/><mode value="MultiExtruder"/></plate>'
+            b'<plate><plate_info id="12"/><mode value="MultiExtruder"/></plate></custom_gcodes_per_layer>'
+        )
+        self.compare()
+
+    def test_deleted_plate_placeholders_do_not_lose_real_transitions(self):
+        self.members['Metadata/custom_gcode_per_layer.xml'] = (FIXTURES/'layer-changes.xml').read_bytes().replace(
+            b'</custom_gcodes_per_layer>',
+            b'<plate><plate_info id="12"/><mode value="MultiExtruder"/></plate></custom_gcodes_per_layer>',
+        )
+        self.compare()
+
+    def test_actual_layer_changes_on_a_missing_plate_are_rejected(self):
+        self.members['Metadata/custom_gcode_per_layer.xml'] = (FIXTURES/'layer-changes.xml').read_bytes().replace(
+            b'plate_info id="1"', b'plate_info id="12"',
+        )
+        self.reject()
+
+    def test_executable_commands_in_empty_missing_plate_entries_are_rejected(self):
+        self.members['Metadata/custom_gcode_per_layer.xml'] = (
+            b'<custom_gcodes_per_layer><plate><plate_info id="12"/><mode value="MultiExtruder"/>'
+            b'<code gcode="G28"/></plate></custom_gcodes_per_layer>'
+        )
+        self.reject()
+
     def test_monochrome(self):
         self.reference.update(filament_colour=['#000000'], filament_type=['PLA'], filament_settings_id=['Black PLA'], different_settings_to_system=['', '', ''], inherits_group=['Process', 'PLA', 'Machine'])
         self.compare(monochrome=True)

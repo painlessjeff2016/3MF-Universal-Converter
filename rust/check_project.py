@@ -59,14 +59,19 @@ def compare_xml(a, b, name):
                 raise AssertionError(f'XML transform differs: {name}')
 
 
-def compare_archives(python_path, rust_path):
-    with zipfile.ZipFile(python_path) as a, zipfile.ZipFile(rust_path) as b:
+def compare_archives(python_path, rust_path, source_path):
+    with zipfile.ZipFile(python_path) as a, zipfile.ZipFile(rust_path) as b, zipfile.ZipFile(source_path) as source:
         if a.namelist() != b.namelist() or a.comment != b.comment:
             raise AssertionError('Archive membership/order or comment differs')
         for name in a.namelist():
             ai, bi = a.getinfo(name), b.getinfo(name)
             for field in ('date_time', 'external_attr', 'internal_attr', 'comment'):
                 if getattr(ai, field) != getattr(bi, field):
+                    # Python's ZIP writer fills unspecified attributes with
+                    # 0600. Rust deliberately retains the source's zero value.
+                    if (field == 'external_attr' and source.getinfo(name).external_attr == 0
+                            and ai.external_attr == 0o600 << 16 and bi.external_attr == 0):
+                        continue
                     raise AssertionError(f'ZIP {field} differs: {name}')
             if name == 'Metadata/project_settings.config':
                 if json.loads(a.read(name)) != json.loads(b.read(name)):
@@ -102,7 +107,7 @@ def check_project(source, reference, binary):
         left, right = json.loads(oracle.stdout), json.loads(native.stdout)
         if {k: sorted(v) for k, v in left.items()} != {k: sorted(v) for k, v in right.items()}:
             raise AssertionError('Conversion audit reports differ')
-        members = compare_archives(pyout, rsout)
+        members = compare_archives(pyout, rsout, source)
     for p, before in original.items():
         with p.open('rb') as f:
             if digest(f) != before:

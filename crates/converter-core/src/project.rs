@@ -227,7 +227,7 @@ pub fn validate_layers(
         );
         let pid = info[0].attribute("id").unwrap_or("0").parse::<usize>()?;
         ensure!(
-            plates.contains_key(&pid) && seen.insert(pid),
+            pid > 0 && seen.insert(pid),
             "Invalid or duplicate layer-change plate"
         );
         let mut previous = -1.;
@@ -247,6 +247,12 @@ pub fn validate_layers(
                     );
                 }
                 "layer" => {
+                    // Bambu can retain empty entries for deleted plates, but
+                    // colour transitions must refer to an existing plate.
+                    ensure!(
+                        plates.contains_key(&pid),
+                        "Layer colour transition references a missing plate"
+                    );
                     attrs(n, &["top_z", "type", "extruder", "color", "gcode", "extra"])?;
                     ensure!(
                         ["tool_change", "color_change", "colour_change"]

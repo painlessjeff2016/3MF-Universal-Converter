@@ -52,8 +52,10 @@ assemble them into temporary 3MF archives and run the unchanged Python oracle
 and native binary independently. They compare complete settings, report
 membership (ordering is not contractual), semantic XML including numeric
 transforms, unchanged binary payloads, timestamps, permissions, entry comments,
-and archive comments. Tests also verify that inputs stay unchanged and errors
-publish no output. The native suite exercises component cycles, malformed XML
+and archive comments. The real-project checker permits Python's ZIP writer to
+supply its default 0600 attributes only when the source left them unspecified
+and Rust retains that original zero value. Tests also verify that inputs stay
+unchanged and errors publish no output. The native suite exercises component cycles, malformed XML
 and concurrent output creation. CI runs on Linux and Windows, builds release
 CLI and GUI executables, and tests generated ZIP64 projects with over 65,535
 entries and a member larger than
@@ -100,6 +102,10 @@ byte-identical to Python's output.
   including every classified process key across JSON scalar/vector shapes,
   numeric assignments, palette variants, painted meshes, nested transforms,
   multiple plates, declarative layer changes and explicit monochrome output.
+- Empty layer-metadata entries for plates absent from the layout are preserved.
+  Plate IDs must still be positive and unique, metadata must remain valid, and
+  actual layer transitions must reference an existing plate. Both Python and
+  Rust apply this rule.
 - Stored, Deflate, BZIP2 and LZMA input archives are supported. Unchanged LZMA
   payloads can remain raw; rewritten LZMA members use Deflate because the ZIP
   writer does not encode LZMA. Decompressed content and project semantics match.
