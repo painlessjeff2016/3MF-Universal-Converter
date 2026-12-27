@@ -106,6 +106,11 @@ byte-identical to Python's output.
   Plate IDs must still be positive and unique, metadata must remain valid, and
   actual layer transitions must reference an existing plate. Both Python and
   Rust apply this rule.
+- Unassigned workspace objects are preserved at their original positions only
+  when their transformed mesh bounds lie outside every source and target plate.
+  They do not affect centering, and zero-shift build tags retain their exact
+  bytes. Missing bounds or overlap with any plate fails with an assignment
+  diagnostic instead of guessing a plate or moving spare geometry onto it.
 - Stored, Deflate, BZIP2 and LZMA input archives are supported. Unchanged LZMA
   payloads can remain raw; rewritten LZMA members use Deflate because the ZIP
   writer does not encode LZMA. Decompressed content and project semantics match.

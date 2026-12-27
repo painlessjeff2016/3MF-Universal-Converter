@@ -3,7 +3,7 @@ use crate::model::{self, Transform};
 use crate::project::{self, Bed, Members, MODEL};
 use anyhow::{ensure, Context, Result};
 use quick_xml::events::Event;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 pub type Layout = BTreeMap<usize, Vec<String>>;
 pub type Shifts = HashMap<String, (f64, f64)>;
 pub fn layout(data: &[u8]) -> Result<Layout> {
@@ -46,6 +46,13 @@ pub fn plate_center(id: usize, count: usize, bed: Bed) -> (f64, f64) {
         x + ((id - 1) % cols) as f64 * bed.width() * 1.2,
         y - ((id - 1) / cols) as f64 * bed.depth() * 1.2,
     )
+}
+fn overlaps_plate(bounds: [f64; 4], id: usize, count: usize, bed: Bed) -> bool {
+    let (cx, cy) = plate_center(id, count, bed);
+    bounds[0] <= cx + bed.width() / 2.
+        && bounds[2] >= cx - bed.width() / 2.
+        && bounds[1] <= cy + bed.depth() / 2.
+        && bounds[3] >= cy - bed.depth() / 2.
 }
 fn apply(t: Transform, p: [f64; 3]) -> [f64; 3] {
     [
@@ -117,6 +124,7 @@ fn walk(
     active.remove(&(path.into(), id.into()));
     Ok(())
 }
+/// Center assigned objects and retain zero shifts for validated off-plate objects.
 pub fn shifts(
     members: &Members,
     plates: &Layout,
@@ -172,6 +180,50 @@ pub fn shifts(
             ));
         }
     }
+    // Unassigned objects can be parked in the workspace. Preserve them only
+    // when their complete transformed mesh bounds are outside every source
+    // and target plate, so they cannot silently become printable geometry.
+    let parked: BTreeSet<_> = items
+        .iter()
+        .filter(|(id, _)| !out.contains_key(id))
+        .map(|(id, _)| id.clone())
+        .collect();
+    for oid in &parked {
+        let mut bounds = None;
+        for (id, t) in &items {
+            if id == oid {
+                walk(
+                    members,
+                    MODEL,
+                    oid,
+                    &[*t],
+                    &mut HashSet::new(),
+                    &mut bounds,
+                    &mut cache,
+                )?;
+            }
+        }
+        let bounds = bounds.with_context(|| {
+            format!("Cannot validate off-plate object {oid}: mesh bounds unavailable")
+        })?;
+        for &id in plates.keys() {
+            ensure!(
+                !overlaps_plate(bounds, id, plates.len(), source),
+                "Unassigned object {oid} overlaps source plate {id}; fix its plate assignment in the slicer"
+            );
+            ensure!(
+                !overlaps_plate(bounds, id, plates.len(), target),
+                "Unassigned object {oid} would overlap target plate {id}; fix its plate assignment in the slicer"
+            );
+        }
+        out.insert(oid.clone(), (0., 0.));
+    }
+    if !parked.is_empty() {
+        warnings.push(format!(
+            "Preserved positions of {} off-plate object(s); excluded from plate centering.",
+            parked.len()
+        ));
+    }
     Ok((out, warnings))
 }
 /// Replace only attribute spans; namespaces, unknown extensions and mesh payload stay intact.
@@ -203,29 +255,34 @@ pub fn translate(data: &[u8], shifts: &Shifts) -> Result<Vec<u8>> {
                             .context("Missing object plate assignment")?;
                         let &(dx, dy) =
                             shifts.get(&id).context("Missing object plate assignment")?;
-                        t[9] += dx;
-                        t[10] += dy;
-                        ensure!(
-                            t.iter().all(|v| v.is_finite()),
-                            "Non-finite translated transform"
-                        );
-                        let value = t
-                            .iter()
-                            .map(|v| v.to_string())
-                            .collect::<Vec<_>>()
-                            .join(" ");
-                        let mut location = None;
-                        for attribute in e.attributes() {
-                            let attribute = attribute?;
-                            if attribute.key.as_ref() == b"transform" {
-                                location = Some(model::attribute_range(e, &attribute, &range)?);
+                        // Zero shifts include validated parked objects. Leave
+                        // their transform bytes (and precision) intact.
+                        if dx != 0. || dy != 0. {
+                            t[9] += dx;
+                            t[10] += dy;
+                            ensure!(
+                                t.iter().all(|v| v.is_finite()),
+                                "Non-finite translated transform"
+                            );
+                            let value = t
+                                .iter()
+                                .map(|v| v.to_string())
+                                .collect::<Vec<_>>()
+                                .join(" ");
+                            let mut location = None;
+                            for attribute in e.attributes() {
+                                let attribute = attribute?;
+                                if attribute.key.as_ref() == b"transform" {
+                                    location = Some(model::attribute_range(e, &attribute, &range)?);
+                                }
                             }
-                        }
-                        if let Some(location) = location {
-                            edits.push((location, format!("transform=\"{value}\"")));
-                        } else {
-                            let pos = range.end - 1 - usize::from(matches!(event, Event::Empty(_)));
-                            edits.push((pos..pos, format!(" transform=\"{value}\"")));
+                            if let Some(location) = location {
+                                edits.push((location, format!("transform=\"{value}\"")));
+                            } else {
+                                let pos =
+                                    range.end - 1 - usize::from(matches!(event, Event::Empty(_)));
+                                edits.push((pos..pos, format!(" transform=\"{value}\"")));
+                            }
                         }
                         items += 1;
                     }

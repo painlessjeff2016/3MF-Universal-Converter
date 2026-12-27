@@ -120,6 +120,10 @@ def translate_model(data, source, target, shifts=None):
                 raise ValueError("Missing object plate assignment")
 
             dx, dy = shifts[obj.group(1)]
+            if dx == 0 and dy == 0:
+                # Preserve exact transform bytes for validated parked objects.
+                count += 1
+                return tag
             values[9] += dx
             values[10] += dy
         else:
