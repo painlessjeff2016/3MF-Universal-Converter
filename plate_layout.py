@@ -97,7 +97,7 @@ def object_translations(plates, source, target):
 
 
 def centered_object_translations(archive, plates, source, target):
-    """Center each plate's combined world-space mesh bounds, without rearranging."""
+    """Center each plate's mesh bounds; retain validated off-plate positions."""
     shifts = object_translations(plates, source, target)
     warnings = []
     for plate_id, objects in plates.items():
@@ -114,4 +114,40 @@ def centered_object_translations(archive, plates, source, target):
             shifts[object_id] = (dx, dy)
         if x1 - x0 > target.width or y1 - y0 > target.depth:
             warnings.append(f"Plate {plate_id}: combined models exceed target bed dimensions; rearrange before slicing.")
+    # Bambu projects can contain spare objects parked outside all plates.
+    # They must not affect centering or accidentally land on a target plate.
+    root = ET.fromstring(archive.read("3D/3dmodel.model"))
+    build = next((n for n in root if local_name(n.tag) == "build"), None)
+    if build is None:
+        raise ValueError("Missing model build section")
+    parked = set()
+    for item in build:
+        if local_name(item.tag) != "item":
+            continue
+        oid = item.get("objectid")
+        if oid is None:
+            raise ValueError("Missing object plate assignment")
+        if oid not in shifts:
+            transform = item.get("transform", "1 0 0 0 1 0 0 0 1 0 0 0")
+            values = [float(v) for v in transform.split()]
+            if len(values) != 12 or not all(math.isfinite(v) for v in values):
+                raise ValueError("Invalid build transformation")
+            parked.add(oid)
+    for oid in sorted(parked):
+        try:
+            bbox = bambu_bbox(archive, {oid})
+        except RecursionError as e:
+            raise ValueError(f"Cannot validate off-plate object {oid}: cyclic or excessively deep model components") from e
+        if bbox is None or len(bbox) != 4 or not all(math.isfinite(v) for v in bbox):
+            raise ValueError(f"Cannot validate off-plate object {oid}: mesh bounds unavailable")
+        for plate_id in plates:
+            for label, bed in (("source", source), ("target", target)):
+                cx, cy = plate_center(plate_id, len(plates), bed)
+                if (bbox[0] <= cx + bed.width / 2 and bbox[2] >= cx - bed.width / 2
+                        and bbox[1] <= cy + bed.depth / 2 and bbox[3] >= cy - bed.depth / 2):
+                    verb = "overlaps" if label == "source" else "would overlap"
+                    raise ValueError(f"Unassigned object {oid} {verb} {label} plate {plate_id}; fix its plate assignment in the slicer")
+        shifts[oid] = (0, 0)
+    if parked:
+        warnings.append(f"Preserved positions of {len(parked)} off-plate object(s); excluded from plate centering.")
     return shifts, warnings

@@ -124,6 +124,37 @@ class Parity(unittest.TestCase):
     def test_multi_plate_external_components_and_calibration(self):
         self.compare()
 
+    def add_parked_object(self, transform='1 0 0 0 1 0 0 0 1 700 700 0', component=''):
+        self.members['3D/3dmodel.model'] = self.members['3D/3dmodel.model'].replace(
+            b'</resources>',
+            f'<object id="9"><components><component objectid="10" p:path="/3D/Objects/part.model" {component}/></components></object></resources>'.encode(),
+        ).replace(b'</build>', f'<item objectid="9" transform="{transform}" printable="1"/></build>'.encode())
+        self.members['Metadata/model_settings.config'] = self.members['Metadata/model_settings.config'].replace(
+            b'<plate>', b'<object id="9"><metadata key="extruder" value="2"/></object><plate>', 1,
+        )
+
+    def test_parked_objects_are_preserved_with_exact_transforms(self):
+        self.add_parked_object('1.000000000000001 0 0 0 1 0 0 0 1 700.1234567890123 700 0')
+        output = self.compare()
+        import re
+        with zipfile.ZipFile(output) as z:
+            item = rb'<item objectid="9"[^>]*>'
+            self.assertEqual(re.search(item, z.read('3D/3dmodel.model')).group(),
+                             re.search(item, self.members['3D/3dmodel.model']).group())
+
+    def test_unassigned_on_plate_object_is_rejected(self):
+        self.add_parked_object('1 0 0 0 1 0 0 0 1 100 100 0')
+        self.reject()
+
+    def test_unassigned_object_cannot_become_on_another_target_plate(self):
+        self.add_parked_object('1 0 0 0 1 0 0 0 1 700 100 0')
+        self.reference['printable_area'] = ['0x0', '400x0', '400x400', '0x400']
+        self.reject()
+
+    def test_nested_parked_component_bounds_are_checked(self):
+        self.add_parked_object('1 0 0 0 1 0 0 0 1 700 700 0', 'transform="1 0 0 0 1 0 0 0 1 -600 -600 0"')
+        self.reject()
+
     def test_manual_target(self):
         self.reference.update(has_filament_switcher='0', single_extruder_multi_material='0')
         self.compare()

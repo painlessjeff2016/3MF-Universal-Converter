@@ -316,3 +316,63 @@ fn deleted_plate_entries_are_allowed_only_without_layer_commands() {
         );
     }
 }
+
+#[test]
+fn parked_objects_are_validated_and_preserved_without_affecting_centering() {
+    let source = project::Bed {
+        min_x: 0.,
+        min_y: 0.,
+        max_x: 100.,
+        max_y: 100.,
+    };
+    let target = project::Bed {
+        max_x: 80.,
+        max_y: 80.,
+        ..source
+    };
+    let plates = std::collections::BTreeMap::from([(1, vec!["1".into()])]);
+    let parked = "<item objectid='2' transform='1.000000000000001 0 0 0 1 0 0 0 1 300.1234567890123 300 7' printable='1'/>";
+    let model = format!("<model><resources><object id='1'><mesh><vertices><vertex x='0' y='0' z='0'/><vertex x='10' y='10' z='1'/></vertices></mesh></object><object id='2'><components><component objectid='1'/></components></object></resources><build><item objectid='1' transform='1 0 0 0 1 0 0 0 1 10 20 0'/>{parked}</build></model>");
+    let members =
+        std::collections::HashMap::from([(project::MODEL.into(), model.as_bytes().to_vec())]);
+    let (shifts, warnings) = geometry::shifts(&members, &plates, source, target).unwrap();
+    assert_eq!(shifts["1"], (25., 15.));
+    assert_eq!(shifts["2"], (0., 0.));
+    assert_eq!(
+        warnings,
+        ["Preserved positions of 1 off-plate object(s); excluded from plate centering."]
+    );
+    let converted =
+        String::from_utf8(geometry::translate(model.as_bytes(), &shifts).unwrap()).unwrap();
+    assert!(converted.contains(parked));
+    for (data, bed) in [
+        (model.replace("300.1234567890123 300 7", "50 50 7"), target),
+        (model.replace("300.1234567890123 300 7", "95 50 7"), target),
+        (
+            model.clone(),
+            project::Bed {
+                max_x: 400.,
+                max_y: 400.,
+                ..source
+            },
+        ),
+        (
+            model.replace(
+                "<component objectid='1'/>",
+                "<component objectid='1' transform='1 0 0 0 1 0 0 0 1 -260 -260 0'/>",
+            ),
+            target,
+        ),
+        (
+            model.replace("<component objectid='1'/>", "<component objectid='99'/>"),
+            target,
+        ),
+        (
+            model.replace("<component objectid='1'/>", "<component objectid='2'/>"),
+            target,
+        ),
+    ] {
+        let members = std::collections::HashMap::from([(project::MODEL.into(), data.into_bytes())]);
+        assert!(geometry::shifts(&members, &plates, source, bed).is_err());
+    }
+}
