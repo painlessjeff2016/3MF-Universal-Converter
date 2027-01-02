@@ -376,3 +376,58 @@ fn parked_objects_are_validated_and_preserved_without_affecting_centering() {
         assert!(geometry::shifts(&members, &plates, source, bed).is_err());
     }
 }
+
+#[test]
+fn trailing_split_export_layers_are_trimmed_only_after_full_validation() {
+    let plates = std::collections::BTreeMap::from([(1, vec!["1".into()])]);
+    let original = include_str!("../../../rust/fixtures/layer-changes.xml").replace(
+        "</custom_gcodes_per_layer>",
+        "<!-- café: <plate> is comment text -->\n</custom_gcodes_per_layer>",
+    );
+    let orphan = "<plate><plate_info id='2'/><layer top_z='0.8' type='2' extruder='2' gcode='tool_change'/><mode value='MultiAsSingle'/></plate>";
+    let data = original.replace(
+        "</custom_gcodes_per_layer>",
+        &format!("{orphan}</custom_gcodes_per_layer>"),
+    );
+    assert!(project::validate_layers(data.as_bytes(), 3, &plates).is_err());
+    let result = project::prepare_layers(data.as_bytes(), 3, &plates).unwrap();
+    assert_eq!(result.data, original.as_bytes());
+    assert_eq!(result.count, 2);
+    assert_eq!(result.removed_plates, [2]);
+    assert_eq!(result.removed_events, 1);
+    assert!(result
+        .warning()
+        .unwrap()
+        .contains("preserved 2 transitions"));
+    let empty = original.replace("</custom_gcodes_per_layer>", "<plate><plate_info id='12'/><mode value='MultiExtruder'/></plate></custom_gcodes_per_layer>");
+    let result = project::prepare_layers(empty.as_bytes(), 3, &plates).unwrap();
+    assert_eq!(result.data, empty.as_bytes());
+    assert!(result.warning().is_none());
+    for node in [
+        "<layer top_z='0.8' type='2' extruder='2' gcode='G28'/>",
+        "<layer top_z='0.8' type='2' extruder='9' gcode='tool_change'/>",
+        "<layer top_z='nan' type='2' extruder='2' gcode='tool_change'/>",
+        "<layer top_z='0.8' type='2' extruder='2' gcode='tool_change' extra='G28'/>",
+        "<mode value='Unknown'/>",
+        "<code gcode='G28'/>",
+    ] {
+        let bad = original.replace(
+            "</custom_gcodes_per_layer>",
+            &format!("<plate><plate_info id='2'/>{node}</plate></custom_gcodes_per_layer>"),
+        );
+        assert!(
+            project::prepare_layers(bad.as_bytes(), 3, &plates).is_err(),
+            "{node}"
+        );
+    }
+    let gap = data.replace("plate_info id='2'", "plate_info id='3'");
+    assert!(project::prepare_layers(gap.as_bytes(), 3, &plates).is_err());
+    let missing = std::collections::BTreeMap::from([(1, vec![]), (2, vec![])]);
+    assert!(project::prepare_layers(gap.as_bytes(), 3, &missing).is_err());
+    assert!(project::prepare_layers(
+        format!("<custom_gcodes_per_layer>{orphan}</custom_gcodes_per_layer>").as_bytes(),
+        3,
+        &plates
+    )
+    .is_err());
+}

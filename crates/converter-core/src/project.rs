@@ -285,6 +285,96 @@ pub fn validate_layers(
     Ok(events)
 }
 
+pub struct PreparedLayers {
+    pub data: Vec<u8>,
+    pub count: usize,
+    pub removed_plates: Vec<usize>,
+    pub removed_events: usize,
+}
+impl PreparedLayers {
+    pub fn warning(&self) -> Option<String> {
+        if self.removed_plates.is_empty() {
+            return None;
+        }
+        let ids = self
+            .removed_plates
+            .iter()
+            .map(usize::to_string)
+            .collect::<Vec<_>>()
+            .join(", ");
+        Some(format!("Removed layer metadata for absent trailing plates {ids} ({} colour transitions); preserved {} transitions on existing plates.", self.removed_events, self.count))
+    }
+}
+/// Trim only complete trailing split-export records after validating every command.
+/// Existing plate IDs, transition bytes, comments and numeric precision are retained.
+pub fn prepare_layers(
+    data: &[u8],
+    count: usize,
+    plates: &std::collections::BTreeMap<usize, Vec<String>>,
+) -> Result<PreparedLayers> {
+    let doc = xml(data)?;
+    let records = doc
+        .root_element()
+        .children()
+        .filter(|n| n.is_element())
+        .map(|n| {
+            let info = n.children().find(|n| n.has_tag_name("plate_info"));
+            let id = info
+                .and_then(|n| n.attribute("id"))
+                .unwrap_or("0")
+                .parse::<usize>()?;
+            let events = n.children().filter(|n| n.has_tag_name("layer")).count();
+            Ok((n, id, events))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let all: std::collections::BTreeMap<_, Vec<String>> =
+        records.iter().map(|(_, id, _)| (*id, vec![])).collect();
+    // Discarding a record must never hide malformed or executable commands.
+    let total = validate_layers(data, count, &all)?;
+    let removed_events = records
+        .iter()
+        .filter(|(_, id, _)| !plates.contains_key(id))
+        .map(|(_, _, events)| events)
+        .sum::<usize>();
+    if removed_events == 0 {
+        return Ok(PreparedLayers {
+            data: data.to_vec(),
+            count: validate_layers(data, count, plates)?,
+            removed_plates: vec![],
+            removed_events: 0,
+        });
+    }
+    ensure!(
+        total > removed_events
+            && plates.keys().all(|id| all.contains_key(id))
+            && plates.keys().copied().eq(1..=plates.len())
+            && all.keys().copied().eq(1..=all.len()),
+        "Layer colour transition references a missing plate"
+    );
+    let removed_plates = all
+        .keys()
+        .filter(|id| !plates.contains_key(id))
+        .copied()
+        .collect();
+    let edits = records
+        .iter()
+        .filter(|(_, id, _)| !plates.contains_key(id))
+        .map(|(node, _, _)| (node.range(), String::new()))
+        .collect();
+    let prepared = crate::geometry::edit(data, edits)?;
+    let count = validate_layers(&prepared, count, plates)?;
+    ensure!(
+        count + removed_events == total,
+        "Layer transition count changed unexpectedly"
+    );
+    Ok(PreparedLayers {
+        data: prepared,
+        count,
+        removed_plates,
+        removed_events,
+    })
+}
+
 /// Verify CRCs of all output entries without accumulating their uncompressed payloads.
 pub(crate) fn validate_archive(path: &Path, expected: &[(String, u64)]) -> Result<()> {
     crate::archive::metadata(path)?;

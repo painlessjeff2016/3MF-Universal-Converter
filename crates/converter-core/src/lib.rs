@@ -151,14 +151,20 @@ pub fn convert_with_material_policy(
         }
     }
     let mut layer_count = 0;
+    let mut prepared_layers = None;
     if let Some(data) = members.get(LAYERS) {
         ensure!(
             !options.force_monochrome,
             "Explicit monochrome conversion of layer-change projects is not supported"
         );
-        layer_count = project::validate_layers(data, count, &plates)?;
+        let prepared = project::prepare_layers(data, count, &plates)?;
+        layer_count = prepared.count;
+        prepared_layers = Some(prepared);
     }
     let (shifts, mut warnings) = geometry::shifts(&members, &plates, source.bed, target.bed)?;
+    if let Some(warning) = prepared_layers.as_ref().and_then(|p| p.warning()) {
+        warnings.push(warning);
+    }
     if !options.force_monochrome {
         warnings.extend(filament::warnings(
             &members,
@@ -186,6 +192,12 @@ pub fn convert_with_material_policy(
     }
     progress(20, "Merging process settings");
     let (mut result, mut report) = settings::merge(&source.settings, &target.settings);
+    if prepared_layers
+        .as_ref()
+        .is_some_and(|p| !p.removed_plates.is_empty())
+    {
+        report.adapted.push(LAYERS.into());
+    }
     report.warnings.extend(warnings);
     if !options.force_monochrome {
         let target_types = settings::array(&target.settings, "filament_type")?;
@@ -295,6 +307,12 @@ pub fn convert_with_material_policy(
             serde_json::to_vec_pretty(&result)?
         } else if name == MODEL {
             model.clone()
+        } else if name == LAYERS {
+            prepared_layers
+                .as_ref()
+                .context("Missing validated layer metadata")?
+                .data
+                .clone()
         } else if options.force_monochrome && name == MODEL_SETTINGS {
             geometry::remap_settings(get(&members, &name)?)?
         } else if options.force_monochrome && name.ends_with(".model") {

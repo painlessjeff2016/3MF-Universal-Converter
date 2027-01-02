@@ -172,6 +172,29 @@ class Parity(unittest.TestCase):
         self.members['Metadata/custom_gcode_per_layer.xml'] = (FIXTURES/'layer-changes.xml').read_bytes()
         self.compare()
 
+    def test_trailing_layer_export_records_are_trimmed_and_active_bytes_preserved(self):
+        name = 'Metadata/custom_gcode_per_layer.xml'
+        expected = (FIXTURES/'layer-changes.xml').read_bytes().replace(
+            b'</custom_gcodes_per_layer>',
+            '<!-- café: <plate> is comment text -->\n<plate><plate_info id="2"/><mode value="MultiExtruder"/></plate></custom_gcodes_per_layer>'.encode())
+        orphan = b'<plate><plate_info id="3"/><layer top_z="0.8" type="2" extruder="2" gcode="tool_change"/></plate>'
+        self.members[name] = expected.replace(b'</custom_gcodes_per_layer>', orphan + b'</custom_gcodes_per_layer>')
+        output = self.compare()
+        with zipfile.ZipFile(output) as z:
+            self.assertEqual(z.read(name), expected)
+
+    def test_trailing_layer_cleanup_rejects_unsafe_commands(self):
+        self.members['Metadata/custom_gcode_per_layer.xml'] = (FIXTURES/'layer-changes.xml').read_bytes().replace(
+            b'</custom_gcodes_per_layer>',
+            b'<plate><plate_info id="2"/></plate><plate><plate_info id="3"/><layer top_z="0.8" type="2" extruder="2" gcode="G28"/></plate></custom_gcodes_per_layer>')
+        self.reject()
+
+    def test_trailing_layer_cleanup_requires_all_active_plates(self):
+        self.members['Metadata/custom_gcode_per_layer.xml'] = (FIXTURES/'layer-changes.xml').read_bytes().replace(
+            b'</custom_gcodes_per_layer>',
+            b'<plate><plate_info id="3"/><layer top_z="0.8" type="2" extruder="2" gcode="tool_change"/></plate></custom_gcodes_per_layer>')
+        self.reject()
+
     def test_empty_layer_entries_for_deleted_plates_are_preserved(self):
         self.members['Metadata/custom_gcode_per_layer.xml'] = (
             b'<custom_gcodes_per_layer><plate><plate_info id="1"/><mode value="MultiExtruder"/></plate>'
