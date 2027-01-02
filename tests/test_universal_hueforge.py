@@ -1,5 +1,5 @@
 import unittest
-from layer_changes import validate_layer_changes
+from layer_changes import validate_layer_changes, prepare_layer_changes
 from test_hueforge import LAYER_CHANGES
 
 
@@ -63,6 +63,54 @@ class TestUniversalHueForge(unittest.TestCase):
         data = LAYER_CHANGES.replace(b'top_z="1.60"', b'top_z="1.00"')
         with self.assertRaises(ValueError):
             validate_layer_changes(data, 5, {1: ["1"]})
+
+    def test_prepare_trailing_split_export_preserves_active_xml_exactly(self):
+        original = LAYER_CHANGES.replace(b'</custom_gcodes_per_layer>',
+                                         '<!-- café: <plate> is just comment text -->\n</custom_gcodes_per_layer>'.encode())
+        orphan = b'<plate><plate_info id="2"/><layer top_z="0.8" type="2" extruder="2" gcode="tool_change"/><mode value="MultiAsSingle"/></plate>'
+        data = original.replace(b'</custom_gcodes_per_layer>', orphan + b'</custom_gcodes_per_layer>')
+        result = prepare_layer_changes(data, 5, {1: ["1"]})
+        self.assertEqual(result.data, original)
+        self.assertEqual(result.events, validate_layer_changes(original, 5, {1: ["1"]}))
+        self.assertEqual(result.removed_plates, (2,))
+        self.assertEqual(result.removed_events, 1)
+        self.assertIn('preserved 4 transitions', result.warning())
+        # The low-level strict validator still refuses unmatched transitions.
+        with self.assertRaises(ValueError):
+            validate_layer_changes(data, 5, {1: ["1"]})
+
+    def test_prepare_keeps_empty_orphans_without_rewriting(self):
+        data = LAYER_CHANGES.replace(b'</custom_gcodes_per_layer>',
+                b'<plate><plate_info id="12"/><mode value="MultiExtruder"/></plate></custom_gcodes_per_layer>')
+        result = prepare_layer_changes(data, 5, {1: []})
+        self.assertEqual(result.data, data)
+        self.assertEqual(result.removed_plates, ())
+        self.assertIsNone(result.warning())
+
+    def test_prepare_never_hides_invalid_orphan_commands(self):
+        for node in (
+            b'<layer top_z="0.8" type="2" extruder="2" gcode="G28"/>',
+            b'<layer top_z="0.8" type="2" extruder="9" gcode="tool_change"/>',
+            b'<layer top_z="nan" type="2" extruder="2" gcode="tool_change"/>',
+            b'<layer top_z="0.8" type="2" extruder="2" gcode="tool_change" extra="G28"/>',
+            b'<mode value="Unknown"/>',
+            b'<code gcode="G28"/>',
+        ):
+            data = LAYER_CHANGES.replace(b'</custom_gcodes_per_layer>',
+                    b'<plate><plate_info id="2"/>' + node + b'</plate></custom_gcodes_per_layer>')
+            with self.subTest(node=node), self.assertRaises(ValueError):
+                prepare_layer_changes(data, 5, {1: []})
+
+    def test_prepare_rejects_incomplete_or_ambiguous_plate_mapping(self):
+        active = b'<plate><plate_info id="1"/><layer top_z="0.8" type="2" extruder="2" gcode="tool_change"/></plate>'
+        orphan = b'<plate><plate_info id="3"/><layer top_z="0.8" type="2" extruder="2" gcode="tool_change"/></plate>'
+        for data, plates in (
+            (b'<custom_gcodes_per_layer>' + orphan + b'</custom_gcodes_per_layer>', {1: []}),
+            (b'<custom_gcodes_per_layer>' + active + orphan + b'</custom_gcodes_per_layer>', {1: [], 2: []}),
+            (b'<custom_gcodes_per_layer>' + active + orphan + b'</custom_gcodes_per_layer>', {1: []}),
+        ):
+            with self.subTest(data=data, plates=plates), self.assertRaises(ValueError):
+                prepare_layer_changes(data, 5, plates)
 
 
 if __name__ == "__main__":

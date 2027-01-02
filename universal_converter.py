@@ -28,7 +28,7 @@ from monochrome import (
 from settings_policy import merge_settings, expand_palette, palette_mapping
 from preset_inheritance import rebuild_inheritance
 from filament_capabilities import detect_capabilities, plate_warnings
-from layer_changes import LAYER_FILE, validate_layer_changes
+from layer_changes import LAYER_FILE, validate_layer_changes, prepare_layer_changes
 
 SETTINGS = "Metadata/project_settings.config"
 MODEL = "3D/3dmodel.model"
@@ -230,7 +230,7 @@ def validate_source(archive, source, force_monochrome=False):
     if LAYER_FILE in names:
         if force_monochrome:
             raise ValueError("Explicit monochrome conversion of layer-change projects is not supported")
-        validate_layer_changes(archive.read(LAYER_FILE), len(colours), layout)
+        prepare_layer_changes(archive.read(LAYER_FILE), len(colours), layout)
 
     # Reject ambiguous repeated object instances.
     object_translations(
@@ -303,6 +303,7 @@ def convert(source_path, reference_path, output_path,
     mapping = palette_mapping(source.settings, target.settings)
 
     emit_progress(progress, 10, "Validating source project")
+    prepared_layers = None
 
     with zipfile.ZipFile(source_path) as archive:
         validate_source(
@@ -320,9 +321,12 @@ def convert(source_path, reference_path, output_path,
         if not force_monochrome:
             warnings.extend(plate_warnings(archive, source.settings, layout, capabilities))
         if LAYER_FILE in archive.namelist():
-            events = validate_layer_changes(
+            prepared_layers = prepare_layer_changes(
                 archive.read(LAYER_FILE), len(source.settings["filament_colour"]), layout
             )
+            events = prepared_layers.events
+            if prepared_layers.warning():
+                warnings.append(prepared_layers.warning())
             if events:
                 warnings.append(f"Preserved {len(events)} layer colour transitions. Verify layer heights and target filament-change behavior in OrcaSlicer.")
                 if capabilities.automatic_switching is False:
@@ -337,6 +341,8 @@ def convert(source_path, reference_path, output_path,
         source.settings,
         target.settings,
     )
+    if prepared_layers is not None and prepared_layers.removed_plates:
+        report["adapted"].append(LAYER_FILE)
 
     report["warnings"].extend(warnings)
     if not force_monochrome:
@@ -433,6 +439,8 @@ def convert(source_path, reference_path, output_path,
                             ).encode("utf-8")
                         elif name == MODEL:
                             data = model
+                        elif name == LAYER_FILE:
+                            data = prepared_layers.data
                         elif name == MODEL_SETTINGS and force_monochrome:
                             data = remap_model_settings(src.read(info))
                         elif name.endswith(".model") and force_monochrome:

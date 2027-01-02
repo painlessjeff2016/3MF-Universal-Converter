@@ -104,8 +104,15 @@ byte-identical to Python's output.
   multiple plates, declarative layer changes and explicit monochrome output.
 - Empty layer-metadata entries for plates absent from the layout are preserved.
   Plate IDs must still be positive and unique, metadata must remain valid, and
-  actual layer transitions must reference an existing plate. Both Python and
+  retained layer transitions must reference an existing plate. Both Python and
   Rust apply this rule.
+- Split exports with trailing orphan layer schedules can be cleaned up only
+  when the layer records have consecutive IDs, cover every actual plate, and
+  contain retained transitions. All commands, including those removed, are
+  validated first. Only absent trailing plate records are removed, with an
+  explicit warning and adapted-file audit entry. Surviving XML bytes, IDs,
+  heights and slots stay unchanged. Incomplete or wholly orphaned schedules
+  still fail; the converter does not infer a new mapping for renumbered plates.
 - Unassigned workspace objects are preserved at their original positions only
   when their transformed mesh bounds lie outside every source and target plate.
   They do not affect centering, and zero-shift build tags retain their exact
